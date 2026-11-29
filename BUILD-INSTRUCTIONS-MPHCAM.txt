@@ -1,0 +1,46 @@
+MPHCAM — WINDOWS BUILD
+======================
+
+This source is a rebranded fork of Plugcam. It is not an official Plugcam release.
+Original Apache-2.0 licence and third-party notices are included in this archive.
+
+WHAT YOU NEED
+-------------
+- Windows 10/11 64-bit
+- Node.js 24 or newer
+- pnpm (Corepack can provide it)
+- Rust stable (rustup)
+- Visual Studio 2022 or newer with the "Desktop development with C++" workload
+- Internet connection for package/dependency downloads
+
+BUILD
+-----
+1. Extract the ZIP into a normal folder, e.g. C:\MPHcam-source.
+2. Open PowerShell in that folder.
+3. Run: powershell -ExecutionPolicy Bypass -File .\BUILD-MPHCAM.ps1
+
+The script installs JavaScript dependencies into the project, builds the virtual-camera
+DLLs, downloads Android platform-tools from Google's official Android repository, runs
+checks/tests, and builds the installer and portable ZIP.
+
+SAFETY
+------
+The build script does NOT install MPHcam, register the virtual camera, request admin
+rights, or change Windows settings. It only writes build files inside this project folder
+and temporary/downloaded build dependencies. Installing the app or registering the camera
+is a separate action that should be done only after the build succeeds and you choose to.
+
+OUTPUTS
+-------
+src-tauri\target\release\bundle\nsis\       Windows installer
+src-tauri\target\release\bundle\portable\   Portable ZIP
+
+NOTES
+-----
+- First build can take time because dependencies and build tools are downloaded/compiled.
+- The project uses the existing Plugcam Rust crate and virtual-camera DLL filenames internally
+  for compatibility; visible product branding is MPHcam / MPHcam Camera.
+- Automatic Plugcam updates are disabled. MPHcam needs its own release/update endpoint before
+  any MPHcam update service can be enabled.
+- This source archive has not yet been built or hardware-tested. A successful build is not
+  proof of working USB/Wi-Fi capture or OBS compatibility; test those before livestream use.

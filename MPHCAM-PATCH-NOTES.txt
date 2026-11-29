@@ -1,0 +1,11 @@
+MPHcam experimental colour-conversion patch
+
+Changes:
+- Enabled yuvutils-rs 0.8.3 professional_mode.
+- Switched NV12-to-BGR conversion from Balanced to Professional precision.
+
+Reason:
+The Windows build log showed the full-range BT.601 red test returning [15, 0, 254] instead of the expected [0, 0, 254], and the scaling test failed on the same colour. Professional mode is intended for maximum conversion precision.
+
+IMPORTANT:
+This patch has NOT been compiled or tested in this environment. It is a candidate fix, not a verified release. Run the provided build script on Windows and check whether all Rust tests pass. Professional mode may use more CPU than Balanced; measure performance on the target PC before livestream use. Do not use for a live event until USB/Wi-Fi capture, OBS output, and sustained frame-rate have been tested.
