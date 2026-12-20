@@ -5,6 +5,55 @@ use std::io::{self, Read};
 
 /// `"h264"` as a big-endian u32.
 pub const CODEC_H264: u32 = 0x6832_3634;
+/// `"h265"` (HEVC) as a big-endian u32.
+pub const CODEC_H265: u32 = 0x6832_3635;
+
+/// The video codec the phone's encoder produces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Codec {
+    #[default]
+    H264,
+    H265,
+}
+
+impl Codec {
+    /// The codec id of the wire protocol.
+    pub fn id(self) -> u32 {
+        match self {
+            Codec::H264 => CODEC_H264,
+            Codec::H265 => CODEC_H265,
+        }
+    }
+
+    /// Recognizes a codec id from the video socket.
+    pub fn from_id(id: u32) -> Option<Self> {
+        match id {
+            CODEC_H264 => Some(Codec::H264),
+            CODEC_H265 => Some(Codec::H265),
+            _ => None,
+        }
+    }
+
+    /// The scrcpy server's name for it (`video_codec=…`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Codec::H264 => "h264",
+            Codec::H265 => "h265",
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Codec {
+    /// Unknown or malformed values fall back to H.264, so an edited settings file never breaks.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(d)?;
+        Ok(match value.as_str() {
+            Some("h265" | "hevc") => Codec::H265,
+            _ => Codec::H264,
+        })
+    }
+}
 
 const DEVICE_NAME_LEN: usize = 64;
 const FLAG_SESSION: u64 = 1 << 63;

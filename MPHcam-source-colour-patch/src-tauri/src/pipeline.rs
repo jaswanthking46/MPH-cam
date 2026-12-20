@@ -6,7 +6,7 @@
 //! lower bit rate, frames that arrive late are skipped up to the next key frame, and a phone
 //! that dropped off the network is connected again while the camera keeps the last picture.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -17,11 +17,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::adb::{self, Adb, Device};
-use crate::decode::H264Decoder;
+use crate::decode::VideoDecoder;
 use crate::frame::{ColorAdjust, Enhance, FrameConverter};
 use crate::preview::PreviewSlot;
-use crate::scrcpy::protocol::{self, ControlMessage, Packet};
-use crate::scrcpy::server::{self, CameraParams, Session};
+use crate::scrcpy::protocol::{self, Codec, ControlMessage, Packet};
+use crate::scrcpy::server::{self, CameraParams, ServerError, Session};
 use crate::vcam::VirtualCamera;
 use crate::wifi;
 
@@ -265,6 +265,12 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
     }
 
     let wanted = |serial: &str| config.wanted.as_ref().is_none_or(|w| w(serial));
+    let want_h265 = config.camera.codec == Codec::H265;
+    let pc_h265 = want_h265 && VideoDecoder::supports(Codec::H265);
+    if want_h265 && !pc_h265 {
+        log::warn!("H.265 chosen but this PC has no HEVC decoder; streaming H.264");
+    }
+    let mut codec_policy = CodecPolicy::new(pc_h265);
     let mut wifi_rate = WifiRate::new(config.camera.bit_rate);
     // Wi-Fi sessions in a row that ended before `SHORT_SESSION`.
     let mut wifi_failures = 0u32;
@@ -294,6 +300,8 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
             last_serial = Some(serial.clone());
         }
         let mut camera = config.camera.clone();
+        let requested_codec = codec_policy.for_phone(&serial);
+        camera.codec = requested_codec;
         if wifi {
             camera.key_frame_interval = Some(WIFI_KEY_FRAME_INTERVAL);
             camera.bit_rate = Some(wifi_rate.current);
@@ -325,11 +333,15 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
                     e => e,
                 })
             }
-            Err(e) => Err(StreamEnd::Broken(e.to_string())),
+            Err(e) => Err(start_error_end(requested_codec, e)),
         };
 
         if stopped() {
             break;
+        }
+        if let Some(reason) = codec_policy.take_fallback(&serial, requested_codec, &result) {
+            log::warn!("{} failed ({reason}); retrying on H.264", requested_codec.as_str());
+            continue;
         }
         if !wifi {
             vcam.send_frame(converter.dim()); // make the frozen picture look disconnected
@@ -343,6 +355,8 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
                     status(Status::Error { message: e });
                     pause(RETRY_DELAY);
                 }
+                // Handled above by `take_fallback`, which retries on H.264 at once.
+                Err(StreamEnd::CodecFallback { .. }) => {}
             }
             continue;
         }
@@ -397,6 +411,8 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
                 }
                 pause(retry_delay(wifi_failures));
             }
+            // Handled above by `take_fallback`, which retries on H.264 at once.
+            Err(StreamEnd::CodecFallback { .. }) => {}
         }
     }
     status(Status::Stopped);
@@ -494,12 +510,70 @@ enum StreamEnd {
     NoPicture,
     /// Frames kept arriving late: the network cannot carry this bit rate.
     Congested,
+    /// H.265 failed at the phone encoder or PC decoder; retry immediately on H.264 without
+    /// stepping down Wi-Fi bit rate or marking the lens broken.
+    CodecFallback { pc: bool, reason: String },
     Broken(String),
 }
 
 impl From<String> for StreamEnd {
     fn from(e: String) -> Self {
         StreamEnd::Broken(e)
+    }
+}
+
+/// Tracks whether H.265 may be requested for each phone, falling back to H.264 on PC-side
+/// decoder errors (for all phones) or phone-side encoder/no-picture failures (for that phone).
+struct CodecPolicy {
+    pc_h265: bool,
+    phone_h265_failed: HashSet<String>,
+}
+
+impl CodecPolicy {
+    fn new(pc_h265: bool) -> Self {
+        Self { pc_h265, phone_h265_failed: HashSet::new() }
+    }
+
+    fn for_phone(&self, serial: &str) -> Codec {
+        if self.pc_h265 && !self.phone_h265_failed.contains(serial) {
+            Codec::H265
+        } else {
+            Codec::H264
+        }
+    }
+
+    fn take_fallback<'a>(&mut self, serial: &str, requested: Codec, result: &'a Result<(), StreamEnd>) -> Option<&'a str> {
+        match result {
+            Err(StreamEnd::CodecFallback { pc, reason }) => {
+                if *pc {
+                    self.pc_h265 = false;
+                } else {
+                    self.phone_h265_failed.insert(serial.to_string());
+                }
+                Some(reason.as_str())
+            }
+            Err(StreamEnd::NoPicture) if requested == Codec::H265 => {
+                self.phone_h265_failed.insert(serial.to_string());
+                Some("no picture")
+            }
+            _ => None,
+        }
+    }
+}
+
+fn start_error_end(codec: Codec, err: ServerError) -> StreamEnd {
+    let msg = err.to_string();
+    if codec == Codec::H265 && matches!(err, ServerError::Exited(_) | ServerError::Codec { .. }) {
+        return StreamEnd::CodecFallback { pc: false, reason: msg };
+    }
+    StreamEnd::Broken(msg)
+}
+
+fn decode_stream_end(codec: Codec, reason: String) -> StreamEnd {
+    if codec == Codec::H265 {
+        StreamEnd::CodecFallback { pc: true, reason }
+    } else {
+        StreamEnd::Broken(reason)
     }
 }
 
@@ -539,7 +613,7 @@ fn stream(
     };
     let mut reader = BufReader::with_capacity(1 << 20, Tee { inner: &socket, copy: dump });
 
-    let mut decoder: Option<H264Decoder> = None;
+    let mut decoder: Option<VideoDecoder> = None;
     // The fps window starts at the first frame, not when the session starts waiting for
     // the phone: including connect time made the first window read low (about 22 fps).
     let mut period_start: Option<Instant> = None;
@@ -571,8 +645,10 @@ fn stream(
         let started = Instant::now();
         match packet {
             Packet::Session { width, height } => {
-                log::info!("session {width}x{height}");
-                decoder = Some(H264Decoder::new(width, height).map_err(|e| e.to_string())?);
+                log::info!("session {width}x{height} ({})", session.codec.as_str());
+                decoder = Some(
+                    VideoDecoder::new(session.codec, width, height).map_err(|e| decode_stream_end(session.codec, e.to_string()))?,
+                );
                 if let Some(c) = catch_up.as_mut() {
                     c.lag.reset();
                 }
@@ -580,7 +656,7 @@ fn stream(
             }
             Packet::Config(data) => {
                 if let Some(d) = decoder.as_mut() {
-                    d.decode(&data, 0, &mut |_| {}).map_err(|e| e.to_string())?;
+                    d.decode(&data, 0, &mut |_| {}).map_err(|e| decode_stream_end(session.codec, e.to_string()))?;
                 }
             }
             Packet::Frame { pts_us, key_frame, data } => {
@@ -630,7 +706,7 @@ fn stream(
                     }
                     Err(e) => frame_error = Some(e.to_string()),
                 })
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| decode_stream_end(session.codec, e.to_string()))?;
                 if let Some(e) = frame_error.take() {
                     return Err(e.into());
                 }
@@ -1025,6 +1101,42 @@ mod tests {
             slow30.update(Duration::from_millis(10));
         }
         assert_eq!(slow30.level, 0);
+    }
+
+    #[test]
+    fn h265_fallback_handles_encoder_decoder_and_no_picture_without_breaking_guards() {
+        let mut policy = CodecPolicy::new(true);
+        assert_eq!(policy.for_phone("phone-a"), Codec::H265);
+
+        // Phone-side encoder crash falls back for that phone only.
+        let end = start_error_end(Codec::H265, ServerError::Exited(": MediaCodec failed".into()));
+        assert!(matches!(end, StreamEnd::CodecFallback { pc: false, .. }));
+        assert!(policy.take_fallback("phone-a", Codec::H265, &Err(end)).is_some());
+        assert_eq!(policy.for_phone("phone-a"), Codec::H264);
+        assert_eq!(policy.for_phone("phone-b"), Codec::H265);
+
+        // A wrong codec on the video socket is a phone-side fallback too.
+        let wrong = start_error_end(Codec::H265, ServerError::Codec { got: 0x6832_3634, expected: "h265" });
+        assert!(matches!(wrong, StreamEnd::CodecFallback { pc: false, .. }));
+
+        // ADB errors are never swallowed by H.265 fallback.
+        let disconnect = start_error_end(Codec::H265, ServerError::Adb(adb::AdbError::NotFound));
+        assert!(matches!(disconnect, StreamEnd::Broken(_)));
+
+        // NoPicture under H.265 retries on H.264 before hiding a lens; under H.264 it propagates.
+        assert!(policy.take_fallback("phone-b", Codec::H265, &Err(StreamEnd::NoPicture)).is_some());
+        assert_eq!(policy.for_phone("phone-b"), Codec::H264);
+        assert!(policy.take_fallback("phone-b", Codec::H264, &Err(StreamEnd::NoPicture)).is_none());
+
+        // PC-side decoder failure (open, config, or frame) disables H.265 for all phones.
+        let pc_fail = decode_stream_end(Codec::H265, "MFT rejected bitstream".into());
+        assert!(matches!(pc_fail, StreamEnd::CodecFallback { pc: true, .. }));
+        assert!(policy.take_fallback("phone-c", Codec::H265, &Err(pc_fail)).is_some());
+        assert_eq!(policy.for_phone("phone-c"), Codec::H264);
+        assert_eq!(policy.for_phone("phone-d"), Codec::H264);
+
+        // H.264 decoder errors stay Broken.
+        assert!(matches!(decode_stream_end(Codec::H264, "err".into()), StreamEnd::Broken(_)));
     }
 
     #[test]

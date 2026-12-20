@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::frame::{ColorAdjust, Enhance, FilterPreset};
+use crate::scrcpy::protocol::Codec;
 use crate::scrcpy::server::{CameraParams, Facing};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,8 @@ pub struct Settings {
     pub profiles_version: u32,
     /// `None` = automatic, by resolution and fps.
     pub bitrate_mbps: Option<u32>,
+    /// The codec the phone's encoder uses: `h264` (default) or `h265`.
+    pub codec: Codec,
     /// The resolution picked in the window: the virtual camera's size, and the size the phone
     /// captures in when its lens offers it.
     pub vcam_width: u32,
@@ -195,6 +198,7 @@ impl Default for Settings {
             profiles: BTreeMap::new(),
             profiles_version: PROFILES_VERSION,
             bitrate_mbps: None,
+            codec: Codec::default(),
             vcam_width: 1920,
             vcam_height: 1080,
             launch_at_login: false,
@@ -428,6 +432,7 @@ impl Settings {
             torch: false,
             zoom: None,
             key_frame_interval: None,
+            codec: self.codec,
         }
     }
 
@@ -597,6 +602,16 @@ mod tests {
         let s = Settings::sanitized(serde_json::from_str(r#"{"filter": "vivid", "beauty": 25}"#).unwrap());
         // Missing fields load as the first-run defaults: auto-grade and stabilization on.
         assert_eq!(s.enhance(), Enhance { filter: FilterPreset::Vivid, beauty: 25, auto: true, stabilize: true, letterbox: false });
+    }
+
+    #[test]
+    fn codec_defaults_to_h264_and_reads_h265() {
+        let settings = Settings::default();
+        assert_eq!(settings.codec, Codec::H264);
+        let h265 = Settings::sanitized(serde_json::from_str::<Settings>(r#"{"codec":"h265","fps":60}"#).unwrap());
+        assert_eq!(h265.codec, Codec::H265);
+        let bad = Settings::sanitized(serde_json::from_str::<Settings>(r#"{"codec":null,"fps":60}"#).unwrap());
+        assert_eq!((bad.codec, bad.fps), (Codec::H264, 60));
     }
 
     #[test]

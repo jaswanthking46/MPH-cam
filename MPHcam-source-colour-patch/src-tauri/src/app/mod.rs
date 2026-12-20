@@ -176,7 +176,7 @@ type Ctl<'a> = State<'a, Arc<Controller>>;
 
 #[tauri::command]
 fn get_state(c: Ctl) -> Snapshot {
-    c.snapshot()
+    c.window_snapshot()
 }
 
 #[tauri::command]

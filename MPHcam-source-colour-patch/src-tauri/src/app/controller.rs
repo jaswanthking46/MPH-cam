@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -20,7 +20,7 @@ use crate::adb::{self, Adb, Device, MdnsKind};
 use crate::pipeline::{Pipeline, PipelineConfig, Status};
 use crate::preview::PreviewSlot;
 use crate::scrcpy::cameras::{self, CameraInfo, CaptureMode, FpsOption};
-use crate::scrcpy::protocol::ControlMessage;
+use crate::scrcpy::protocol::{Codec, ControlMessage};
 use crate::scrcpy::{server, zoom};
 use crate::settings::{Settings, VCAM_SIZES};
 use crate::vcam::VirtualCamera;
@@ -66,6 +66,8 @@ pub struct Snapshot {
     /// At the chosen resolution, 60 fps on this lens comes only from a high-speed session,
     /// behind a setting.
     pub high_speed_offered: bool,
+    /// This PC can decode H.265, so the settings show the codec picker.
+    pub hevc: bool,
     pub torch: bool,
     pub fps: f32,
     /// Frames the phone sends per second (capture rate) in the current stats window.
@@ -232,6 +234,10 @@ pub struct Controller {
     /// it was paired at. Used when the address the phone shows does not work (a VPN on it).
     paired: Mutex<Option<(Option<String>, String)>>,
     mica: bool,
+    /// Probed once when the window first asks for state (`window_snapshot`), so tray-idle
+    /// startup and polling never load Media Foundation; `decode::VideoDecoder::supports` also
+    /// caches the result for pipeline startup.
+    hevc: HevcProbe,
     /// Windows locale, e.g. `ru-RU`.
     system_locale: String,
 }
@@ -299,6 +305,7 @@ impl Controller {
             forgotten: Arc::new(Mutex::new(forgotten)),
             paired: Mutex::new(None),
             mica: platform::windows_build() >= 22000,
+            hevc: HevcProbe::new(),
             system_locale: sys_locale::get_locale().unwrap_or_default(),
         });
 
@@ -323,6 +330,12 @@ impl Controller {
     pub fn snapshot(&self) -> Snapshot {
         let st = self.state.lock().unwrap();
         self.build_snapshot(&st)
+    }
+
+    /// Snapshot for an open window: probes HEVC decode support once off the tray-idle path.
+    pub fn window_snapshot(&self) -> Snapshot {
+        self.hevc.resolve(|| crate::decode::VideoDecoder::supports(Codec::H265));
+        self.snapshot()
     }
 
     /// The phone and camera part of a bug report (see `super::report`).
@@ -428,6 +441,7 @@ impl Controller {
             fps_options,
             capture: selected.and_then(|c| capture_mode(s, c)),
             high_speed_offered: selected.is_some_and(|c| cameras::sixty_needs_high_speed(c, (s.vcam_width, s.vcam_height))),
+            hevc: self.hevc.cached(),
             torch: st.torch,
             fps: st.fps,
             capture_fps: st.capture_fps,
@@ -753,6 +767,7 @@ impl Controller {
             || old.camera_id != st.settings.camera_id
             || old_mode != mode(&st.settings)
             || old.bitrate() != st.settings.bitrate()
+            || old.codec != st.settings.codec
             || (old.vcam_width, old.vcam_height) != (st.settings.vcam_width, st.settings.vcam_height);
         st.notice = None;
         self.publish(&mut st);
@@ -1594,6 +1609,22 @@ fn pretty_name(raw: &str) -> String {
         }
     }
     words.join(" ")
+}
+
+struct HevcProbe(OnceLock<bool>);
+
+impl HevcProbe {
+    fn new() -> Self {
+        Self(OnceLock::new())
+    }
+
+    fn cached(&self) -> bool {
+        self.0.get().copied().unwrap_or(false)
+    }
+
+    fn resolve(&self, probe: impl FnOnce() -> bool) -> bool {
+        *self.0.get_or_init(probe)
+    }
 }
 
 #[cfg(test)]

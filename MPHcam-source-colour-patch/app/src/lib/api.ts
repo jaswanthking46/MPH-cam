@@ -23,6 +23,8 @@ export interface Settings {
   /** Beauty smoothing 0..100. */
   beauty: number;
   /** Automatic black/white level grading from the frame histogram. */
+  /** The codec the phone encodes with. */
+  codec: "h264" | "h265";
   autoGrade: boolean;
   /** Ease digital view movements (pan/zoom/gyroscope) so they do not jitter. */
   stabilize: boolean;
@@ -125,6 +127,8 @@ export interface Snapshot {
   capture: CaptureMode | null;
   /** At the chosen resolution, 60 fps on this lens comes only from high-speed, behind a setting. */
   highSpeedOffered: boolean;
+  /** This PC can decode H.265, so the settings show the codec picker. */
+  hevc: boolean;
   torch: boolean;
   fps: number;
   /** Frames the phone sends per second in the current stats window. */

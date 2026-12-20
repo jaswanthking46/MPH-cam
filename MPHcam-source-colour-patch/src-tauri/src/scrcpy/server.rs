@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use super::protocol::Codec;
 use super::{protocol, zoom};
 use crate::adb::{Adb, AdbError};
 use crate::resources;
@@ -41,8 +42,8 @@ pub enum ServerError {
     NotFound,
     #[error("scrcpy-server checksum mismatch: expected {expected}, got {actual}")]
     Checksum { expected: &'static str, actual: String },
-    #[error("unexpected video codec {0:#010x}, expected h264")]
-    Codec(u32),
+    #[error("unexpected video codec {got:#010x}, expected {expected}")]
+    Codec { got: u32, expected: &'static str },
     #[error("the phone did not connect within {0:?}{1}")]
     Timeout(Duration, String),
     #[error("scrcpy-server exited{0}")]
@@ -85,6 +86,8 @@ pub struct CameraParams {
     /// Seconds between key frames; `None` keeps scrcpy's 10. Over Wi-Fi a short interval lets
     /// the PC skip ahead to real time quickly after a hiccup.
     pub key_frame_interval: Option<u32>,
+    /// The codec the phone's encoder uses: H.264 everywhere, H.265 where both ends have it.
+    pub codec: Codec,
 }
 
 impl Default for CameraParams {
@@ -100,13 +103,14 @@ impl Default for CameraParams {
             torch: false,
             zoom: None,
             key_frame_interval: None,
+            codec: Codec::default(),
         }
     }
 }
 
 impl CameraParams {
     fn server_args(&self) -> Vec<String> {
-        let mut args = vec!["video_source=camera".to_string(), "video_codec=h264".to_string()];
+        let mut args = vec!["video_source=camera".to_string(), format!("video_codec={}", self.codec.as_str())];
         match (&self.camera_id, self.facing) {
             (Some(id), _) => args.push(format!("camera_id={id}")),
             (None, Some(facing)) => args.push(format!("camera_facing={}", facing.as_str())),
@@ -199,6 +203,8 @@ impl ServerLog {
 /// A running server with its sockets. Dropping it closes the sockets and stops the server.
 pub struct Session {
     pub device_name: String,
+    /// The codec the video socket negotiated.
+    pub codec: Codec,
     pub video: TcpStream,
     pub control: TcpStream,
     pub log: ServerLog,
@@ -307,7 +313,7 @@ pub fn start(adb: &Adb, serial: &str, server: &Path, params: &CameraParams) -> R
             return Err(e);
         }
     };
-    let mut session = Session { device_name: String::new(), video, control, log, child };
+    let mut session = Session { device_name: String::new(), codec: params.codec, video, control, log, child };
 
     let mut video = &session.video;
     let meta = protocol::read_device_name(&mut video).and_then(|name| Ok((name, protocol::read_codec_id(&mut video)?)));
@@ -317,8 +323,8 @@ pub fn start(adb: &Adb, serial: &str, server: &Path, params: &CameraParams) -> R
         ServerError::Exited(session.log.problems())
     })?;
     session.device_name = name;
-    if codec != protocol::CODEC_H264 {
-        return Err(ServerError::Codec(codec));
+    if Codec::from_id(codec) != Some(params.codec) {
+        return Err(ServerError::Codec { got: codec, expected: params.codec.as_str() });
     }
     Ok(session)
 }
@@ -473,6 +479,7 @@ mod tests {
             torch: true,
             zoom: Some(2.0),
             key_frame_interval: Some(1),
+            codec: Codec::H264,
         };
         assert_eq!(
             p.server_args(),
@@ -489,6 +496,13 @@ mod tests {
                 "video_codec_options=i-frame-interval=1",
             ]
         );
+    }
+
+    #[test]
+    fn h265_is_asked_with_video_codec_h265() {
+        let params = CameraParams { codec: Codec::H265, ..CameraParams::default() };
+        assert!(params.server_args().contains(&"video_codec=h265".to_string()));
+        assert!(params.server_args().contains(&"video_source=camera".to_string()));
     }
 
     #[test]
