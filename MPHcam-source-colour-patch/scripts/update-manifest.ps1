@@ -29,9 +29,13 @@ $portable = Get-Item "$bundle\portable\MPH Cam_${version}_x64-portable.zip" -Err
 if (-not $installer -or -not $portable) { throw "build the $version installer and portable zip first" }
 
 $notesFile = "$root\docs\releases\$Tag.md"
+$notesText = ''
+if (Test-Path $notesFile) {
+    $notesText = [IO.File]::ReadAllText($notesFile, [Text.Encoding]::UTF8)
+}
 $manifest = [ordered]@{
     version   = $version
-    notes     = if (Test-Path $notesFile) { Get-Content $notesFile -Raw -Encoding utf8 } else { '' }
+    notes     = [string]$notesText
     pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     platforms = [ordered]@{
         'windows-x86_64'          = Entry $installer.FullName
