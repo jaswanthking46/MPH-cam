@@ -90,6 +90,8 @@ pub struct PipelineConfig {
     /// Told `(old, new)` when a Wi-Fi phone came back under another serial (an mDNS phone
     /// connected again by address).
     pub on_serial: Option<OnSerial>,
+    /// Told `pc` (true = PC decoder, false = phone encoder) when H.265 falls back to H.264.
+    pub on_codec_fallback: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     /// Whether a phone may still be used; `false` for one the user forgot, so it is neither
     /// picked nor connected again.
     pub wanted: Option<Wanted>,
@@ -269,6 +271,9 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
     let pc_h265 = want_h265 && VideoDecoder::supports(Codec::H265);
     if want_h265 && !pc_h265 {
         log::warn!("H.265 chosen but this PC has no HEVC decoder; streaming H.264");
+        if let Some(on_codec_fallback) = &config.on_codec_fallback {
+            on_codec_fallback(true);
+        }
     }
     let mut codec_policy = CodecPolicy::new(pc_h265);
     let mut wifi_rate = WifiRate::new(config.camera.bit_rate);
@@ -339,8 +344,11 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
         if stopped() {
             break;
         }
-        if let Some(reason) = codec_policy.take_fallback(&serial, requested_codec, &result) {
+        if let Some((pc, reason)) = codec_policy.take_fallback(&serial, requested_codec, &result) {
             log::warn!("{} failed ({reason}); retrying on H.264", requested_codec.as_str());
+            if let Some(on_codec_fallback) = &config.on_codec_fallback {
+                on_codec_fallback(pc);
+            }
             continue;
         }
         if !wifi {
@@ -542,7 +550,13 @@ impl CodecPolicy {
         }
     }
 
-    fn take_fallback<'a>(&mut self, serial: &str, requested: Codec, result: &'a Result<(), StreamEnd>) -> Option<&'a str> {
+    /// Returns `(pc, reason)`: `pc` is true when the PC decoder failed, false for the phone.
+    fn take_fallback<'a>(
+        &mut self,
+        serial: &str,
+        requested: Codec,
+        result: &'a Result<(), StreamEnd>,
+    ) -> Option<(bool, &'a str)> {
         match result {
             Err(StreamEnd::CodecFallback { pc, reason }) => {
                 if *pc {
@@ -550,11 +564,11 @@ impl CodecPolicy {
                 } else {
                     self.phone_h265_failed.insert(serial.to_string());
                 }
-                Some(reason.as_str())
+                Some((*pc, reason.as_str()))
             }
             Err(StreamEnd::NoPicture) if requested == Codec::H265 => {
                 self.phone_h265_failed.insert(serial.to_string());
-                Some("no picture")
+                Some((false, "no picture"))
             }
             _ => None,
         }
@@ -1131,7 +1145,7 @@ mod tests {
         // PC-side decoder failure (open, config, or frame) disables H.265 for all phones.
         let pc_fail = decode_stream_end(Codec::H265, "MFT rejected bitstream".into());
         assert!(matches!(pc_fail, StreamEnd::CodecFallback { pc: true, .. }));
-        assert!(policy.take_fallback("phone-c", Codec::H265, &Err(pc_fail)).is_some());
+        assert!(matches!(policy.take_fallback("phone-c", Codec::H265, &Err(pc_fail)), Some((true, _))));
         assert_eq!(policy.for_phone("phone-c"), Codec::H264);
         assert_eq!(policy.for_phone("phone-d"), Codec::H264);
 

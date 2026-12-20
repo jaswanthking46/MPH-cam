@@ -93,6 +93,8 @@ const it: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "Questo obiettivo riprende al massimo in {size}, quindi l’immagine viene ingrandita",
   "notice.lensHidden": "L’obiettivo {id} non dà immagine. Ora è nascosto ed è attiva la fotocamera principale.",
+  "notice.codecFallbackPhone": "H.265 non ha funzionato su questo telefono, quindi MPH Cam usa H.264.",
+  "notice.codecFallbackPc": "La decodifica H.265 non ha funzionato su questo PC, quindi MPH Cam usa H.264.",
   "notice.startFailed": "Impossibile accendere la fotocamera: {message}",
   "notice.close": "Chiudi",
   "set.video": "Video",

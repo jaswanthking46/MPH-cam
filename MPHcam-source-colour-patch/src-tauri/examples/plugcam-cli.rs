@@ -158,6 +158,7 @@ fn run(args: Args) -> Result<(), String> {
             preview: None,
             on_zoom: None,
             on_serial: None,
+            on_codec_fallback: None,
             wanted: None,
         },
         vcam,

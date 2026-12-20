@@ -93,6 +93,8 @@ const tr: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "Bu lens en fazla {size} çekiyor, görüntü büyütülüyor",
   "notice.lensHidden": "{id} numaralı lens görüntü vermiyor. Gizlendi, ana kamera açık.",
+  "notice.codecFallbackPhone": "H.265 bu telefonda çalışmadı, bu yüzden MPH Cam bunun yerine H.264 kullanıyor.",
+  "notice.codecFallbackPc": "H.265 kod çözme bu bilgisayarda çalışmadı, bu yüzden MPH Cam bunun yerine H.264 kullanıyor.",
   "notice.startFailed": "Kamera açılamadı: {message}",
   "notice.close": "Kapat",
   "set.video": "Video",

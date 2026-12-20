@@ -150,6 +150,8 @@ pub enum Notice {
     HighSpeedOff,
     /// The camera could not be turned on; pressing the button again may work.
     StartFailed { message: String },
+    /// H.265 did not work on this PC/phone; the stream uses H.264 instead.
+    CodecFallback { pc: bool },
 }
 
 /// What a pipeline reports, tagged with its generation.
@@ -158,6 +160,8 @@ enum Event {
     Zoom(f32),
     /// A Wi-Fi phone came back under another serial.
     Serial { old: String, new: String },
+    /// H.265 fell back to H.264 (`pc`: true = PC decoder, false = phone).
+    CodecFallback { pc: bool },
 }
 
 /// Per-phone facts fetched once per connection.
@@ -318,6 +322,7 @@ impl Controller {
                         Event::Status(status) => c.on_pipeline_status(generation, status),
                         Event::Zoom(z) => c.on_zoom(generation, z),
                         Event::Serial { old, new } => c.on_serial_change(&old, &new),
+                        Event::CodecFallback { pc } => c.on_codec_fallback(generation, pc),
                     }
                 }
             })
@@ -600,6 +605,7 @@ impl Controller {
         let tx = self.status_tx.clone();
         let zoom_tx = self.status_tx.clone();
         let serial_tx = self.status_tx.clone();
+        let codec_tx = self.status_tx.clone();
         let forgotten = self.forgotten.clone();
         let config = PipelineConfig {
             adb,
@@ -620,6 +626,9 @@ impl Controller {
             on_serial: Some(Arc::new(move |old, new| {
                 let _ = serial_tx.send((generation, Event::Serial { old: old.into(), new: new.into() }));
             })),
+            on_codec_fallback: Some(Arc::new(move |pc| {
+                let _ = codec_tx.send((generation, Event::CodecFallback { pc }));
+            })),
             wanted: Some(Arc::new(move |serial| !forgotten.lock().unwrap().contains(serial))),
         };
         let vcam = st.vcam.take().expect("vcam created above");
@@ -627,6 +636,16 @@ impl Controller {
         st.pipeline = Some(Pipeline::start(config, vcam, move |s| {
             let _ = tx.send((generation, Event::Status(s.clone())));
         }));
+    }
+
+    /// Shows a notice when the stream fell back from H.265 to H.264.
+    fn on_codec_fallback(&self, generation: u64, pc: bool) {
+        let mut st = self.state.lock().unwrap();
+        if generation != st.generation || !st.camera_on {
+            return;
+        }
+        st.notice = Some(Notice::CodecFallback { pc });
+        self.publish(&mut st);
     }
 
     fn on_pipeline_status(self: &Arc<Self>, generation: u64, status: Status) {

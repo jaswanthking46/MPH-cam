@@ -93,6 +93,8 @@ const ptBR: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "Esta lente grava no máximo em {size}, então a imagem é ampliada",
   "notice.lensHidden": "A lente {id} não dá imagem. Ela foi ocultada e a câmera principal está ativa.",
+  "notice.codecFallbackPhone": "O H.265 não funcionou neste celular, então o MPH Cam usa H.264.",
+  "notice.codecFallbackPc": "A decodificação H.265 não funcionou neste PC, então o MPH Cam usa H.264.",
   "notice.startFailed": "Não foi possível ligar a câmera: {message}",
   "notice.close": "Fechar",
   "set.video": "Vídeo",

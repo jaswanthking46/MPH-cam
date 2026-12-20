@@ -99,6 +99,8 @@ const en = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "This lens captures at most {size}, so the picture is scaled up",
   "notice.lensHidden": "Lens {id} gives no picture. It is now hidden and the main camera is on.",
+  "notice.codecFallbackPhone": "H.265 did not work on this phone, so MPH Cam uses H.264 instead.",
+  "notice.codecFallbackPc": "H.265 decoding did not work on this PC, so MPH Cam uses H.264 instead.",
   "notice.startFailed": "Could not turn the camera on: {message}",
   "notice.close": "Close",
   "set.video": "Video",

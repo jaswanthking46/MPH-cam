@@ -108,7 +108,9 @@ export interface FpsOption {
 export type Notice =
   | { kind: "lensHidden"; id: string }
   | { kind: "highSpeedOff" }
-  | { kind: "startFailed"; message: string };
+  | { kind: "startFailed"; message: string }
+  /** H.265 fell back to H.264; `pc` is true when this PC could not decode it. */
+  | { kind: "codecFallback"; pc: boolean };
 
 export interface Snapshot {
   settings: Settings;

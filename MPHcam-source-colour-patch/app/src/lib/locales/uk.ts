@@ -93,6 +93,8 @@ const uk: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "Ця камера знімає не більше {size}, зображення розтягується",
   "notice.lensHidden": "Об’єктив {id} не дає зображення. Його приховано, увімкнено основну камеру.",
+  "notice.codecFallbackPhone": "H.265 не працює на цьому телефоні, тому MPH Cam використовує H.264.",
+  "notice.codecFallbackPc": "Декодування H.265 не працює на цьому комп’ютері, тому MPH Cam використовує H.264.",
   "notice.startFailed": "Не вдалося увімкнути камеру: {message}",
   "notice.close": "Закрити",
   "set.video": "Відео",

@@ -93,6 +93,8 @@ const zhCN: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "此镜头最高只能拍摄 {size}，画面会被放大",
   "notice.lensHidden": "镜头 {id} 没有画面，已被隐藏，并已切换到主摄。",
+  "notice.codecFallbackPhone": "H.265 在此手机上无法使用，因此 MPH Cam 改用 H.264。",
+  "notice.codecFallbackPc": "H.265 解码在此电脑上无法使用，因此 MPH Cam 改用 H.264。",
   "notice.startFailed": "无法打开摄像头：{message}",
   "notice.close": "关闭",
   "set.video": "视频",

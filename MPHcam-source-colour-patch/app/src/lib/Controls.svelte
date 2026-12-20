@@ -188,6 +188,8 @@
           {t("notice.lensHidden", { id: snap.notice.id })}
         {:else if snap.notice.kind === "highSpeedOff"}
           {t("notice.highSpeedOff")}
+        {:else if snap.notice.kind === "codecFallback"}
+          {t(snap.notice.pc ? "notice.codecFallbackPc" : "notice.codecFallbackPhone")}
         {:else}
           {t("notice.startFailed", { message: snap.notice.message })}
         {/if}

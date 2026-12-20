@@ -93,6 +93,8 @@ const ko: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "이 렌즈는 최대 {size}까지 촬영하므로 화면이 확대됩니다",
   "notice.lensHidden": "렌즈 {id}에서 화면이 나오지 않아 숨기고 메인 카메라로 바꿨습니다.",
+  "notice.codecFallbackPhone": "이 휴대폰에서 H.265가 작동하지 않아 MPH Cam이 H.264를 사용합니다.",
+  "notice.codecFallbackPc": "이 PC에서 H.265 디코딩이 작동하지 않아 MPH Cam이 H.264를 사용합니다.",
   "notice.startFailed": "카메라를 켜지 못했습니다: {message}",
   "notice.close": "닫기",
   "set.video": "비디오",

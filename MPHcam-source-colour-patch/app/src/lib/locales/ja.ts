@@ -93,6 +93,8 @@ const ja: Messages = {
   "quality.highSpeed": "60 fps through slow-motion mode: simpler colors, more noise in low light, may flicker under lamps",
   "quality.upscaled": "このレンズの最大は {size} なので、映像は拡大されます",
   "notice.lensHidden": "レンズ {id} は映像を出しません。非表示にして、メインカメラに切り替えました。",
+  "notice.codecFallbackPhone": "このスマホでは H.265 が動作しなかったため、MPH Cam は H.264 を使用します。",
+  "notice.codecFallbackPc": "この PC では H.265 のデコードが動作しなかったため、MPH Cam は H.264 を使用します。",
   "notice.startFailed": "カメラをオンにできませんでした: {message}",
   "notice.close": "閉じる",
   "set.video": "ビデオ",
