@@ -547,7 +547,7 @@ fn stream(
     let mut period_captured = 0u32;
     let mut period_skipped = 0u32;
     let mut period_busy = Duration::ZERO;
-    let mut guard = FrameGuard::new(config.camera.fps);
+    let mut guard = FrameGuard::new(guard_fps(config.camera.fps, config.camera.high_speed));
     let mut frame_error = None;
     let mut stall_timeout_set = false;
     let mut catch_up = link.wifi.then(CatchUp::default);
@@ -669,6 +669,13 @@ fn stream(
             }
         }
     }
+}
+
+/// Frame rate the performance guard plans its budget for. A high-speed session is asked
+/// for a slow-motion rate (60 or more), but the phone feeds the PC about 60 fps at most,
+/// so the budget is the 60 fps target instead of the requested rate.
+fn guard_fps(fps: u32, high_speed: bool) -> u32 {
+    if high_speed { fps.min(60) } else { fps }
 }
 
 /// Sheds optional enhancement work when frames take longer than the frame interval.
@@ -988,6 +995,21 @@ mod tests {
             g.update(Duration::from_millis(4));
         }
         assert_eq!(g.level, 1);
+    }
+
+    #[test]
+    fn guard_budget_uses_the_delivered_rate_for_high_speed() {
+        assert_eq!(guard_fps(120, true), 60);
+        assert_eq!(guard_fps(240, true), 60);
+        assert_eq!(guard_fps(60, false), 60);
+        assert_eq!(guard_fps(30, false), 30);
+        // A 10 ms frame fits the 16.7 ms budget of a high-speed stream shown at 60 fps;
+        // planning for the requested 120 fps would trip the guard on every phone.
+        let mut g = FrameGuard::new(guard_fps(120, true));
+        for _ in 0..8 {
+            g.update(Duration::from_millis(10));
+        }
+        assert_eq!(g.level, 0);
     }
 
     #[test]

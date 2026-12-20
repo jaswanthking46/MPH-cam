@@ -77,9 +77,6 @@ fn parse_size(s: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-/// High-speed sessions start at 120 fps; the OnePlus 11R delivers ~60 of them (docs/stage0.md).
-const HIGH_SPEED_FPS: u32 = 120;
-
 /// Capture settings for one camera, resolution and frame rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,11 +102,12 @@ pub struct FpsOption {
 ///
 /// 60 fps comes from a regular session at any size when the camera offers it, and is then
 /// captured and shown in real time. Otherwise, and only with `allow_high_speed`, it comes
-/// from a constrained high-speed (slow-motion) session at 120 fps, which many phones
-/// deliver to the PC as ~60 fps: there Android forces auto AE/AWB/AF and FAST
-/// post-processing, and exposure is at most 1/120 s, so colors differ, the picture is
-/// noisier and lamps on 50 Hz mains flicker. When neither works at this size, the camera
-/// stays at 30.
+/// from a constrained high-speed (slow-motion) session at a rate the phone lists (120 fps
+/// on the OnePlus 11R, 60 or more on other phones). Many phones deliver such a session to
+/// the PC as ~60 fps: there Android forces auto AE/AWB/AF and FAST post-processing, and
+/// exposure is short, so colors differ, the picture is noisier and lamps on 50 Hz mains
+/// flicker. The lowest listed high-speed rate of 60 or more is used. When neither works
+/// at this size, the camera stays at 30.
 pub fn capture_mode(cam: &CameraInfo, size: (u32, u32), fps: u32, allow_high_speed: bool) -> Option<CaptureMode> {
     let size = best_size(cam.sizes.iter().copied(), size.0, size.1)?;
     if fps >= 60 {
@@ -118,11 +116,18 @@ pub fn capture_mode(cam: &CameraInfo, size: (u32, u32), fps: u32, allow_high_spe
         }
         // High-speed (slow-motion) sessions are only offered up to 1080p: above that the
         // picture quality and frame budget drop too far. Regular sessions are preferred.
+        // Phones list different high-speed rates (60, 90, 120, 240...); ask for the lowest
+        // one that can give 60 fps so every phone gets its cheapest usable high-speed mode.
         if allow_high_speed
             && size.1 <= 1080
-            && cam.high_speed.iter().any(|m| m.size == size && m.fps.contains(&HIGH_SPEED_FPS))
+            && let Some(fps) = cam
+                .high_speed
+                .iter()
+                .filter(|m| m.size == size)
+                .filter_map(|m| m.fps.iter().copied().filter(|&f| f >= 60).min())
+                .min()
         {
-            return Some(CaptureMode { size, fps: HIGH_SPEED_FPS, high_speed: true });
+            return Some(CaptureMode { size, fps, high_speed: true });
         }
     }
     let fps = if cam.fps.is_empty() || cam.fps.contains(&30) {
@@ -234,6 +239,27 @@ mod tests {
         assert!(sixty_needs_high_speed(&cams[0], FULL_HD));
         assert!(!sixty_needs_high_speed(&cams[0], UHD));
         assert!(!sixty_needs_high_speed(&cams[1], FULL_HD));
+    }
+
+    #[test]
+    fn high_speed_uses_the_lowest_rate_the_phone_lists() {
+        let mut cam = oneplus().remove(0);
+        let m = |size, fps, high_speed| Some(CaptureMode { size, fps, high_speed });
+        // A phone that lists only 60 in high-speed gets 60, not 120.
+        cam.high_speed = vec![HighSpeedMode { size: FULL_HD, fps: vec![60] }];
+        assert_eq!(capture_mode(&cam, FULL_HD, 60, true), m(FULL_HD, 60, true));
+        assert!(sixty_needs_high_speed(&cam, FULL_HD));
+        // 90 and 120 listed: the lower rate is asked for.
+        cam.high_speed = vec![HighSpeedMode { size: FULL_HD, fps: vec![120, 90] }];
+        assert_eq!(capture_mode(&cam, FULL_HD, 60, true), m(FULL_HD, 90, true));
+        // A high-speed mode below 60 fps cannot give 60: regular 30 is used instead.
+        cam.high_speed = vec![HighSpeedMode { size: FULL_HD, fps: vec![30] }];
+        assert_eq!(capture_mode(&cam, FULL_HD, 60, true), m(FULL_HD, 30, false));
+        assert!(!sixty_needs_high_speed(&cam, FULL_HD));
+        // A rate listed for another size does not count at this size.
+        cam.high_speed = vec![HighSpeedMode { size: HD, fps: vec![60] }];
+        assert_eq!(capture_mode(&cam, FULL_HD, 60, true), m(FULL_HD, 30, false));
+        assert_eq!(capture_mode(&cam, HD, 60, true), m(HD, 60, true));
     }
 
     #[test]

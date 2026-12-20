@@ -1,8 +1,16 @@
-MPH Cam experimental colour-conversion patch
+MPH Cam notes
 
-Status: REVERTED. Conversion is back to upstream Plugcam's Balanced mode.
-Professional mode (tried for that BT.601 red-test result) gave visibly worse
-picture quality than the original Plugcam output in user testing, and the
-upstream Balanced configuration is the proven tuning. The frame tests pass
-with Balanced. Do not re-enable Professional without A/B checking quality
-and sustained frame rate on the target PC.
+Colour conversion: back to upstream Plugcam's Balanced mode. Professional mode gave
+visibly worse picture quality in user testing; do not re-enable it without A/B checking
+quality and sustained frame rate on the target PC.
+
+Version 0.3.0 (phases 0-4):
+- Performance guard in the pipeline (beauty -> auto grade -> preview) with smoothing;
+  colour and beauty sliders save on release.
+- Cinematic filter, 2.39:1 letterbox, stronger auto grade.
+- Per-phone/lens/transport profiles; old settings migrate to the default profile.
+- High-speed 60 fps mode capped at 1080p; when it gives no picture or stays too slow,
+  it turns off for that lens and retries the regular mode.
+- High-speed rate follows what the phone lists (lowest rate of 60 or more), so it is
+  not tied to one phone model. Guard budget for high-speed uses the 60 fps target.
+- Lens lists are prefetched for all ready phones; last frame is held while switching.

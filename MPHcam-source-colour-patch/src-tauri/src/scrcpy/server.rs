@@ -74,7 +74,7 @@ pub struct CameraParams {
     pub size: Option<(u32, u32)>,
     pub fps: u32,
     /// Camera2 constrained high-speed session: fps must be one of the high-speed rates
-    /// (120 on the OnePlus 11R, which reaches the PC as ~60 fps).
+    /// the phone lists (for example 120, which reaches the PC as ~60 fps).
     pub high_speed: bool,
     /// Bits per second; `None` keeps scrcpy's default (8 Mbit/s).
     pub bit_rate: Option<u32>,
