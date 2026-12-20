@@ -1,19 +1,14 @@
-/target/
-**/target/
-node_modules/
-dist/
-*.user
-.vs/
-vcam/**/x64/
-vcam/**/Win32/
-vcam/**/Release/
-vcam/**/Debug/
-vcam/dist/
-/dist/
-src-tauri/gen/
-# Staged by scripts/stage-resources.ps1 for the installer
-src-tauri/resources/*.exe
-src-tauri/resources/*.dll
-src-tauri/resources/x86/
-src-tauri/resources/licenses/platform-tools-NOTICE.txt
-docs/research/
+# Built app files, staged runtime files and installers (published on GitHub Releases)
+/MPH Cam.exe*
+/*.zip
+/portable.txt
+/resources/
+/licenses/
+/icons-out/
+
+# Local app data and Freebuff files
+/data/
+/.freebuff/
+
+# Backup of the old nested source repository
+/MPHcam-source-colour-patch/.git.backup/

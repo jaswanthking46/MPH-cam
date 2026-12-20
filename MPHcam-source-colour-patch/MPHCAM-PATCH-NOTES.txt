@@ -1,0 +1,8 @@
+MPH Cam experimental colour-conversion patch
+
+Status: REVERTED. Conversion is back to upstream Plugcam's Balanced mode.
+Professional mode (tried for that BT.601 red-test result) gave visibly worse
+picture quality than the original Plugcam output in user testing, and the
+upstream Balanced configuration is the proven tuning. The frame tests pass
+with Balanced. Do not re-enable Professional without A/B checking quality
+and sustained frame rate on the target PC.
