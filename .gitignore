@@ -6,8 +6,9 @@
 /licenses/
 /icons-out/
 
-# Local app data and Freebuff files
+# Local app data, update signing keys and Freebuff files
 /data/
+/.updater/
 /.freebuff/
 
 # Backup of the old nested source repository

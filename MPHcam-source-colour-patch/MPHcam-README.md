@@ -23,7 +23,7 @@ Release installers and the portable ZIP are on the GitHub Releases page, not in 
 - Windows application identifier: `com.mphcam.webcam` (unchanged, so existing settings are kept)
 - Settings folder: `%APPDATA%\com.mphcam.webcam`
 - Installer and portable package names: `MPH Cam_<version>_x64-setup.exe`, `MPH Cam_<version>_x64-portable.zip`
-- Automatic update integration is disabled until MPH Cam has its own signed release channel.
+- Automatic updates: MPH Cam checks the latest GitHub Release (signed with its own key) at start and once a day, and installs the new version when you click *Update*. Installed copies run the new installer; portable copies swap their own files.
 
 ## Important notes
 

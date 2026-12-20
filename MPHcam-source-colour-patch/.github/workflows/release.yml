@@ -75,7 +75,7 @@ jobs:
             # Made by hand (publishing a draft creates the tag): keep the files it was tested with.
             Write-Output "Release $tag already exists; leaving its files alone."
           } elseif (Test-Path $notes) {
-            gh release create $tag @files --draft --title "Plugcam $tag" --notes-file $notes
+            gh release create $tag @files --draft --title "MPH Cam $tag" --notes-file $notes
           } else {
-            gh release create $tag @files --draft --title "Plugcam $tag" --generate-notes
+            gh release create $tag @files --draft --title "MPH Cam $tag" --generate-notes
           }

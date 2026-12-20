@@ -49,12 +49,23 @@ try {
 } finally { Pop-Location }
 
 Write-Host '6/6 Building MPH Cam installer and portable ZIP...' -ForegroundColor Cyan
-$noUpdaterConfig = Join-Path $env:TEMP 'mphcam-no-updater-artifacts.json'
-'{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding ascii $noUpdaterConfig
-pnpm tauri build --config $noUpdaterConfig
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-& "$root\scripts\portable.ps1"
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
+    # A signing key is set: build signed files and the updater manifest for a release.
+    pnpm tauri build
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & "$root\scripts\portable.ps1"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & "$root\scripts\update-manifest.ps1" -Tag "v$((Get-Content "$root\src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version)"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+} else {
+    Write-Host 'No signing key set: this build cannot be used for auto-updates.' -ForegroundColor Yellow
+    $noUpdaterConfig = Join-Path $env:TEMP 'mphcam-no-updater-artifacts.json'
+    '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding ascii $noUpdaterConfig
+    pnpm tauri build --config $noUpdaterConfig
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & "$root\scripts\portable.ps1"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 
 Write-Host ''
 Write-Host 'Build complete. Nothing was installed and the camera was not registered.' -ForegroundColor Green

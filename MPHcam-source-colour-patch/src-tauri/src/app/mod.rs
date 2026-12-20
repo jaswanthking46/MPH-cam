@@ -29,6 +29,7 @@ pub fn run() {
         // Must be first: a second launch only brings the running window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![MINIMIZED_ARG])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PreviewChannel::default())
         .manage(updates::Updates::default())
         .setup(|app| {
@@ -51,6 +52,7 @@ pub fn run() {
             if !std::env::args().any(|a| a == MINIMIZED_ARG) {
                 show_window(app.handle());
             }
+            updates::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| match event {

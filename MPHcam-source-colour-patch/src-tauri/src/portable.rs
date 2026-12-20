@@ -26,7 +26,21 @@ const OLD_SUFFIX: &str = ".old";
 /// The exe's path as it was at start: the running file gets renamed during an update.
 fn exe_path() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("Plugcam.exe")))
+    EXE.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("MPH Cam.exe")))
+}
+
+/// The name the release archive uses for the app exe.
+const RELEASE_EXE: &str = "MPH Cam.exe";
+
+/// True when `rel` is the app exe inside a release archive. The archive ships
+/// `MPH Cam.exe`; older archives used `Plugcam.exe`, and the file may have been renamed
+/// on the PC.
+fn is_app_exe(rel: &Path) -> bool {
+    if rel.parent() != Some(Path::new("")) {
+        return false;
+    }
+    let name = rel.to_string_lossy();
+    name == RELEASE_EXE || name == "Plugcam.exe" || Some(name.as_ref()) == exe_path().file_name().and_then(|n| n.to_str())
 }
 
 fn exe_dir() -> &'static Path {
@@ -144,7 +158,7 @@ pub fn install_update(zip: &[u8]) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staging);
     let result = (|| {
         zip::ZipArchive::new(Cursor::new(zip)).and_then(|mut a| a.extract(&staging)).map_err(|e| e.to_string())?;
-        let root = release_root(&staging).ok_or("Plugcam.exe not found in the update")?;
+        let root = release_root(&staging).ok_or("MPH Cam.exe not found in the update")?;
         swap_in(&root, dir)
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -158,14 +172,24 @@ pub fn install_update(zip: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder holding `Plugcam.exe`: the archive root or its only subfolder.
+fn has_app_exe(dir: &Path) -> bool {
+    [RELEASE_EXE, "Plugcam.exe"].iter().any(|n| dir.join(n).is_file())
+        || req_exe_exists(dir)
+}
+
+/// The archive may carry the exe under the name this PC uses, if it was renamed.
+fn req_exe_exists(dir: &Path) -> bool {
+    exe_path().file_name().is_some_and(|n| dir.join(n).is_file())
+}
+
+/// The folder holding the app exe: the archive root or its only subfolder.
 fn release_root(staging: &Path) -> Option<PathBuf> {
-    if staging.join("Plugcam.exe").is_file() {
+    if has_app_exe(staging) {
         return Some(staging.to_path_buf());
     }
     let mut dirs = std::fs::read_dir(staging).ok()?.flatten().filter(|e| e.path().is_dir());
     let only = dirs.next()?.path();
-    (dirs.next().is_none() && only.join("Plugcam.exe").is_file()).then_some(only)
+    (dirs.next().is_none() && has_app_exe(&only)).then_some(only)
 }
 
 fn swap_in(from: &Path, to: &Path) -> Result<(), String> {
@@ -175,7 +199,7 @@ fn swap_in(from: &Path, to: &Path) -> Result<(), String> {
     let result = files.iter().try_for_each(|src| {
         let rel = src.strip_prefix(from).unwrap();
         // The exe keeps whatever name the user gave it.
-        let dest = if rel == Path::new("Plugcam.exe") { exe_path().to_path_buf() } else { to.join(rel) };
+        let dest = if is_app_exe(rel) { exe_path().to_path_buf() } else { to.join(rel) };
         let backup = if dest.exists() {
             let backup = free_old_name(&dest);
             std::fs::rename(&dest, &backup).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -272,11 +296,19 @@ mod tests {
     fn finds_the_release_in_a_subfolder() {
         let dir = temp_dir("root");
         assert_eq!(release_root(&dir), None);
-        std::fs::create_dir_all(dir.join("Plugcam")).unwrap();
-        std::fs::write(dir.join("Plugcam/Plugcam.exe"), "").unwrap();
-        assert_eq!(release_root(&dir), Some(dir.join("Plugcam")));
-        std::fs::write(dir.join("Plugcam.exe"), "").unwrap();
+        std::fs::create_dir_all(dir.join("MPH Cam")).unwrap();
+        std::fs::write(dir.join("MPH Cam/MPH Cam.exe"), "").unwrap();
+        assert_eq!(release_root(&dir), Some(dir.join("MPH Cam")));
+        std::fs::write(dir.join("MPH Cam.exe"), "").unwrap();
         assert_eq!(release_root(&dir), Some(dir.clone()));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn release_exe_is_recognized() {
+        assert!(is_app_exe(Path::new("MPH Cam.exe")));
+        assert!(is_app_exe(Path::new("Plugcam.exe")));
+        assert!(!is_app_exe(Path::new("resources/adb.exe")));
+        assert!(!is_app_exe(Path::new("MPH Cam.exe.old")));
     }
 }
