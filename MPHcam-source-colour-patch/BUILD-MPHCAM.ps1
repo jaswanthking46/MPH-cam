@@ -49,8 +49,8 @@ try {
 } finally { Pop-Location }
 
 Write-Host '6/6 Building MPH Cam installer and portable ZIP...' -ForegroundColor Cyan
-if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
-    # A signing key is set: build signed files and the updater manifest for a release.
+if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+    # A signing key is set (the key text, one line): build signed files and the updater manifest.
     pnpm tauri build
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     & "$root\scripts\portable.ps1"

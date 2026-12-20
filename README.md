@@ -51,7 +51,7 @@ To publish an update, the build must be signed with the updater key:
 
 1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
 2. Add release notes as `docs/releases/v<version>.md`.
-3. Set `TAURI_SIGNING_PRIVATE_KEY_PATH` (or `TAURI_SIGNING_PRIVATE_KEY`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, then run `BUILD-MPHCAM.ps1`. It builds the signed installer and ZIP, then runs `scripts/update-manifest.ps1` to write `latest.json`.
+3. Set `TAURI_SIGNING_PRIVATE_KEY` to the text of the private key file (one line, for example with `$env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content D:\MPHcam\.updater\mphcam.key -Raw).Trim()`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, then run `BUILD-MPHCAM.ps1`. It builds the signed installer and ZIP, then runs `scripts/update-manifest.ps1` to write `latest.json`.
 4. Create a GitHub Release with tag `v<version>` and attach the installer, the portable ZIP, their `.sha256` files and `latest.json`. The tag must match the version.
 
 The private key is kept outside the repo (in `D:\MPHcam\.updater\` on this PC, ignored by git). The same values are stored as the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for the `release` workflow. Keep the private key and password secret: anyone who has them can sign updates.
