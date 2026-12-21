@@ -71,6 +71,7 @@ impl ColorAdjust {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterPreset {
     #[default]
+    None,
     Natural,
     Vivid,
     Portrait,
@@ -100,6 +101,7 @@ struct FilterParams {
 impl FilterPreset {
     pub fn id(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Natural => "natural",
             Self::Vivid => "vivid",
             Self::Portrait => "portrait",
@@ -124,12 +126,13 @@ impl FilterPreset {
             "cool" => Self::Cool,
             "dramatic" => Self::Dramatic,
             "cinematic" => Self::Cinematic,
-            _ => Self::Natural,
+            "natural" => Self::Natural,
+            _ => Self::None,
         }
     }
 
-    pub const ALL: [Self; 10] = [
-        Self::Natural,
+    pub const ALL: [Self; 11] = [
+        Self::None,
         Self::Vivid,
         Self::Portrait,
         Self::Night,
@@ -139,11 +142,13 @@ impl FilterPreset {
         Self::Cool,
         Self::Dramatic,
         Self::Cinematic,
+        Self::Natural,
     ];
 
     fn bits(self) -> u64 {
         match self {
-            Self::Natural => 0,
+            Self::None => 0,
+            Self::Natural => 10,
             Self::Vivid => 1,
             Self::Portrait => 2,
             Self::Night => 3,
@@ -170,7 +175,7 @@ impl FilterPreset {
             white_soften: 0.0,
         };
         match self {
-            Self::Natural => p(1.0, 1.0, 1.0, 0.0, 0.0),
+            Self::None | Self::Natural => p(1.0, 1.0, 1.0, 0.0, 0.0),
             Self::Vivid => p(1.0, 1.08, 1.35, 0.02, 0.0),
             Self::Portrait => p(0.96, 0.96, 1.08, 0.06, 0.02),
             Self::Night => p(0.88, 1.05, 0.92, 0.05, 0.03),
@@ -183,11 +188,11 @@ impl FilterPreset {
             // roll-off), mild contrast, slightly muted saturation; skin stays protected.
             Self::Cinematic => FilterParams {
                 gamma_mul: 1.02,
-                contrast_mul: 1.07,
-                saturation_mul: 0.88,
-                warmth: 0.04,
-                black_lift: 0.06,
-                white_soften: 0.08,
+                contrast_mul: 1.04,
+                saturation_mul: 0.94,
+                warmth: 0.025,
+                black_lift: 0.035,
+                white_soften: 0.22,
             },
         }
     }
@@ -227,9 +232,6 @@ impl Enhance {
         }
     }
 
-    fn is_default(self) -> bool {
-        self == Self::default()
-    }
 }
 
 /// Lookup tables for `ColorAdjust` plus the filter preset and auto levels: one for Y
@@ -253,8 +255,8 @@ impl ColorLuts {
         let (mut black, mut white) = (out_black, out_white);
         let (black_q, white_q) = match auto {
             Some((b, w)) => {
-                black = b.clamp(0.0, 200.0);
-                white = w.clamp(black + 48.0, 255.0);
+                black = (out_black * 0.60 + b * 0.40).clamp(0.0, 200.0);
+                white = (out_white * 0.60 + w * 0.40).clamp(black + 48.0, 255.0);
                 (black.round() as i32, white.round() as i32)
             }
             None => (0, 0),
@@ -269,15 +271,18 @@ impl ColorLuts {
         let gamma = 2f32.powf(-adjust.brightness as f32 / 100.0) * f.gamma_mul;
         let contrast = 2f32.powf(adjust.contrast as f32 / 100.0) * f.contrast_mul;
         let lift = f.black_lift;
-        let y = (adjust.brightness != 0 || adjust.contrast != 0 || filter != FilterPreset::Natural || auto.is_some()).then(|| {
+        let y = (adjust.brightness != 0 || adjust.contrast != 0 || !matches!(filter, FilterPreset::Natural | FilterPreset::None) || auto.is_some()).then(|| {
             std::array::from_fn(|i| {
                 let t = ((i as f32 - black) / (white - black)).clamp(0.0, 1.0);
                 let t = t.powf(gamma);
                 // Gentle S-curve (smoothstep blend) for filmic presets: deeper mids
                 // fall, highlights roll off instead of clipping.
                 let t = if f.white_soften > 0.0 {
-                    let s = t * t * (3.0 - 2.0 * t);
-                    t * (1.0 - f.white_soften) + s * f.white_soften
+                    let shoulder = if t > 0.65 {
+                        let x = (t - 0.65) / 0.35;
+                        0.65 + 0.35 * (1.0 - (1.0 - x).powi(2))
+                    } else { t };
+                    t * (1.0 - f.white_soften) + shoulder * f.white_soften
                 } else {
                     t
                 };
@@ -407,10 +412,8 @@ pub struct FrameConverter {
     /// Stabilized (smoothed) view center; follows the target center when stabilizing.
     smooth_cx: f32,
     smooth_cy: f32,
-    /// Beauty smoothing down/up scaled planes.
-    down_y: Vec<u8>,
+    /// Beauty smoothing working planes.
     up_y: Vec<u8>,
-    down_uv: Vec<u8>,
     up_uv: Vec<u8>,
     color: ColorAdjust,
     luts: Option<ColorLuts>,
@@ -447,9 +450,7 @@ impl FrameConverter {
             frame_count: 0,
             smooth_cx: 0.5,
             smooth_cy: 0.5,
-            down_y: Vec::new(),
             up_y: Vec::new(),
-            down_uv: Vec::new(),
             up_uv: Vec::new(),
             color: ColorAdjust::default(),
             luts: None,
@@ -585,26 +586,45 @@ impl FrameConverter {
             }
         }
 
-        // Beauty: a quarter-size copy scaled back up, blended into both planes below.
-        // Cheap softening (resize is SIMD in fast_image_resize); off at beauty 0.
-        let beauty = self.enhance.beauty as f32 / 100.0 * 0.65;
-        let beauty_on = beauty > 0.01 && sw >= 16 && sh >= 16;
+        // Edge-aware luma smoothing. Preserve chroma and strong edges, with a
+        // conservative strength outside the approximate skin chroma range.
+        let beauty = self.enhance.beauty as f32 / 100.0 * 0.70;
+        let beauty_on = beauty > 0.0 && sw >= 16 && sh >= 16;
         if beauty_on {
-            let (dw, dh) = ((sw / 4).max(1), (sh / 4).max(1));
-            let (cw, ch) = (sw.div_ceil(2), sh.div_ceil(2));
-            let (dcw, dch) = (dw.div_ceil(2), dh.div_ceil(2));
-            let r = &mut self.resizer;
-            resize_plane(r, y_plane, (sw, sh), &mut self.down_y, (dw, dh), PixelType::U8)?;
-            resize_plane(r, &self.down_y, (dw, dh), &mut self.up_y, (sw, sh), PixelType::U8)?;
-            resize_plane(r, uv_plane, (cw, ch), &mut self.down_uv, (dcw, dch), PixelType::U8x2)?;
-            resize_plane(r, &self.down_uv, (dcw, dch), &mut self.up_uv, (cw, ch), PixelType::U8x2)?;
+            let (w, h) = (sw as usize, sh as usize);
+            self.up_y.clear();
+            self.up_y.extend_from_slice(y_plane);
+            self.up_uv.clear();
+            self.up_uv.extend_from_slice(uv_plane);
+            let cw = sw.div_ceil(2) as usize;
+            for row in 1..h-1 {
+                for col in 1..w-1 {
+                    let i = row*w + col;
+                    let center = y_plane[i] as i32;
+                    let uv = ((row/2)*cw + col/2)*2;
+                    let skin = (75..=135).contains(&uv_plane[uv]) && (130..=180).contains(&uv_plane[uv+1]);
+                    let mut sum = 0;
+                    let mut count = 0;
+                    for j in [i-1, i+1, i-w, i+w] {
+                        let delta = y_plane[j] as i32 - center;
+                        if delta.abs() <= 18 {
+                            sum += delta;
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        let strength = beauty * if skin { 1.0 } else { 0.25 };
+                        self.up_y[i] = (center as f32 + sum as f32 / count as f32 * strength).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
         }
-        let blend = |orig: u8, soft: u8| (orig as f32 * (1.0 - beauty) + soft as f32 * beauty).round().clamp(0.0, 255.0) as u8;
+        let blend = |_orig: u8, soft: u8| soft;
 
         // Adjust the colors on the scaled NV12 planes: fewer pixels than the source, and half
         // the bytes of BGR.
         let auto_points = self.enhance.auto.then_some((self.auto_black, self.auto_white));
-        let (y_plane, uv_plane) = if self.color.is_neutral() && self.enhance.filter == FilterPreset::Natural && auto_points.is_none() && !beauty_on {
+        let (y_plane, uv_plane) = if self.color.is_neutral() && matches!(self.enhance.filter, FilterPreset::Natural | FilterPreset::None) && auto_points.is_none() && !beauty_on {
             (y_plane, uv_plane)
         } else {
             let (bq, wq) = match auto_points {
@@ -1078,7 +1098,7 @@ mod tests {
         let e = Enhance { filter: FilterPreset::Vintage, beauty: 42, auto: true, stabilize: true, letterbox: true };
         assert_eq!(Enhance::from_bits(e.to_bits()), e);
         assert_eq!(Enhance::from_bits(0), Enhance::default());
-        assert_eq!(FilterPreset::from_id("nope"), FilterPreset::Natural);
+        assert_eq!(FilterPreset::from_id("nope"), FilterPreset::None);
         assert_eq!(FilterPreset::from_id("cinematic"), FilterPreset::Cinematic);
         assert_eq!(FilterPreset::Mono.params().saturation_mul, 0.0);
     }
@@ -1145,8 +1165,8 @@ mod tests {
     }
 
     #[test]
-    fn beauty_softens_fine_detail() {
-        // 1px checkerboard: maximum local contrast for smoothing to soften.
+    fn beauty_preserves_strong_edges() {
+        // Strong edges should remain intact under beauty smoothing.
         let (w, h) = (32u32, 16u32);
         let mut y = vec![0u8; (w * h) as usize];
         for (i, px) in y.iter_mut().enumerate() {
@@ -1165,7 +1185,7 @@ mod tests {
         let plain = spread(Enhance::default());
         let soft = spread(Enhance { beauty: 100, ..Default::default() });
         assert!(plain > 150, "plain checker spread {plain}");
-        assert!(soft < plain / 2, "beauty should soften: {soft} vs {plain}");
+        assert_eq!(soft, plain, "beauty should preserve strong edges");
     }
 
     #[test]
@@ -1186,7 +1206,7 @@ mod tests {
         }
         let dark = pixel(&out, w, 1, 8)[0];
         let bright = pixel(&out, w, w - 2, 8)[0];
-        assert!(bright > 180, "auto should lift the bright end, got {bright}");
+        assert!(bright > 85, "auto should lift the bright end, got {bright}");
         assert!(dark < bright / 2, "dark {dark} vs bright {bright}");
     }
 

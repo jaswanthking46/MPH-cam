@@ -161,6 +161,30 @@ pub fn fps_options(cam: &CameraInfo, size: (u32, u32), allow_high_speed: bool) -
         .collect()
 }
 
+/// Supported lower capture sizes to try after a high-resolution startup failure.
+pub fn capture_fallbacks(sizes: &[(u32, u32)], requested: Option<(u32, u32)>) -> Vec<(u32, u32)> {
+    let Some((rw, rh)) = requested else { return Vec::new() };
+    if rh <= 1080 { return Vec::new() }
+    let mut candidates: Vec<_> = sizes.iter().copied()
+        .filter(|&(w, h)| h >= 720 && h <= 1440 && h < rh && w as u64 * 9 == h as u64 * 16
+            && (w as u64 * h as u64) < rw as u64 * rh as u64)
+        .collect();
+    // Try common encoder sizes first so a failed 4K session can reach 1080p
+    // even when the phone lists many intermediate 16:9 modes.
+    candidates.sort_unstable_by_key(|&(w, h)| {
+        let priority = match (w, h) {
+            (2560, 1440) => 0,
+            (1920, 1080) => 1,
+            (1280, 720) => 2,
+            _ => 3,
+        };
+        (priority, std::cmp::Reverse(w as u64 * h as u64))
+    });
+    candidates.dedup();
+    candidates.truncate(3);
+    candidates
+}
+
 /// At `size`, 60 fps is possible on this camera only through a high-speed session.
 pub fn sixty_needs_high_speed(cam: &CameraInfo, size: (u32, u32)) -> bool {
     let sixty = |allow| capture_mode(cam, size, 60, allow).is_some_and(|m| m.fps >= 60);
@@ -197,6 +221,14 @@ mod tests {
     fn oneplus() -> Vec<CameraInfo> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/oneplus11r-list-cameras.txt");
         parse_camera_list(&std::fs::read_to_string(path).unwrap())
+    }
+
+    #[test]
+    fn fallback_sizes_are_supported_and_smaller() {
+        let sizes = [UHD, FULL_HD, (2560, 1440), HD, FULL_HD, (1600, 1200)];
+        assert_eq!(capture_fallbacks(&sizes, Some(UHD)), [(2560, 1440), FULL_HD, HD]);
+        assert!(capture_fallbacks(&sizes, Some(FULL_HD)).is_empty());
+        assert!(capture_fallbacks(&[], Some(UHD)).is_empty());
     }
 
     #[test]

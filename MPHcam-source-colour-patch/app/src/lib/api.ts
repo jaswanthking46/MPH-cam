@@ -11,13 +11,10 @@ export interface Settings {
   fps: 30 | 60;
   /** Let 60 fps come from the phone's high-speed (slow-motion) session. On by default. */
   allowHighSpeed: boolean;
-  /** Pan/tilt the digital view by moving a gyroscope device (see Preview). */
-  gyroEnabled: boolean;
-  /** Gyroscope pan speed as a percentage (100 = normal), 25..300. */
-  gyroSensitivity: number;
   mirror: boolean;
   rotation: 0 | 90 | 180 | 270;
   color: ColorAdjust;
+  colorPresets: Record<string, ColorPreset>;
   /** Filter preset id: natural, vivid, portrait, night, vintage, mono, warm, cool, dramatic, cinematic. */
   filter: string;
   /** Beauty smoothing 0..100. */
@@ -26,7 +23,7 @@ export interface Settings {
   /** The codec the phone encodes with. */
   codec: "h264" | "h265";
   autoGrade: boolean;
-  /** Ease digital view movements (pan/zoom/gyroscope) so they do not jitter. */
+  /** Ease digital view movements (pan/zoom) so they do not jitter. */
   stabilize: boolean;
   /** Cinematic 2.39:1 letterbox bars in the output frame. */
   cinematicBars: boolean;
@@ -54,6 +51,14 @@ export interface ColorAdjust {
   contrast: number;
   saturation: number;
   warmth: number;
+}
+
+export interface ColorPreset {
+  color: ColorAdjust;
+  filter: string;
+  beauty: number;
+  autoGrade: boolean;
+  cinematicBars: boolean;
 }
 
 export type Status =
@@ -147,7 +152,7 @@ export interface Snapshot {
   /** As the phone last reported it. */
   zoom: number;
   zoomRange: [number, number] | null;
-  /** Digital view zoom from the preview (wheel/drag/gyroscope); combined with `zoom`. */
+  /** Digital view zoom from the preview (wheel/drag); combined with `zoom`. */
   viewZoom: number;
   viewCx: number;
   viewCy: number;
@@ -166,6 +171,9 @@ export interface Snapshot {
 
 export const getState = () => invoke<Snapshot>("get_state");
 export const setCamera = (on: boolean) => invoke<void>("set_camera", { on });
+export const changeColorPreset = (action: "save" | "rename" | "delete", name: string,
+  newName: string | null = null, preset: ColorPreset | null = null, replace = false) =>
+  invoke<void>("change_color_preset", { action, name, newName, preset, replace });
 export const updateSettings = (patch: Partial<Settings>) => invoke<void>("update_settings", { patch });
 export const setTorch = (on: boolean) => invoke<void>("set_torch", { on });
 export const zoom = (zoomIn: boolean) => invoke<void>("zoom", { zoomIn });

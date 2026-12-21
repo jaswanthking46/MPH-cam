@@ -87,7 +87,7 @@ pub struct Snapshot {
     /// Zoom range of the running lens, when known.
     pub zoom_range: Option<(f32, f32)>,
     /// Digital view (zoom, center x, center y in the rotated picture) from the preview's
-    /// wheel/drag/gyroscope. Published so the zoom controls show the combined zoom
+    /// wheel/drag. Published so the zoom controls show the combined zoom
     /// (phone zoom × this) and follow scroll zoom instead of ignoring it.
     pub view_zoom: f32,
     pub view_cx: f32,
@@ -486,7 +486,7 @@ impl Controller {
     }
 
     /// Like `publish`, optionally skipping the tray: view changes arrive at interaction
-    /// rate (wheel, drag, gyroscope) and the tray text does not depend on them.
+    /// rate (wheel, drag) and the tray text does not depend on them.
     fn publish_inner(&self, st: &mut State, tray: bool) {
         let snap = self.build_snapshot(st);
         if st.last_sent.as_ref() == Some(&snap) {
@@ -494,7 +494,11 @@ impl Controller {
         }
         let _ = self.app.emit("state", &snap);
         if tray {
-            super::tray::update(&self.app, &snap);
+            // Tray APIs may synchronously send Windows messages to the UI thread.
+            // Queue the update so no thread waits for the UI while holding state.
+            let app = self.app.clone();
+            let tray_snap = snap.clone();
+            let _ = self.app.run_on_main_thread(move || super::tray::update(&app, &tray_snap));
         }
         st.last_sent = Some(snap);
     }
@@ -583,7 +587,6 @@ impl Controller {
         // Without the lens list the server picks the lens by facing, at a size every phone has.
         params.camera_id = selected.map(|c| c.id.clone());
         let mode = selected.and_then(|c| capture_mode(&st.settings, c));
-        st.capture_high_speed = mode.is_some_and(|m| m.high_speed);
         match mode {
             Some(m) => (params.size, params.fps, params.high_speed) = (Some(m.size), m.fps, m.high_speed),
             None => {
@@ -591,6 +594,8 @@ impl Controller {
                 (params.size, params.fps) = (Some(size), 30);
             }
         }
+        let capture_fallbacks = selected.map(|c| cameras::capture_fallbacks(&c.sizes, params.size)).unwrap_or_default();
+        st.capture_high_speed = mode.is_some_and(|m| m.high_speed);
         if st.running_camera != params.camera_id {
             st.zoom = 1.0; // another lens starts at its own 1x
             st.view = (1.0, 0.5, 0.5);
@@ -611,6 +616,8 @@ impl Controller {
             adb,
             server_file,
             serial: st.picked_serial(),
+            capture_fallbacks,
+            output_fps: st.settings.fps,
             camera: params,
             mirror: st.settings.mirror,
             rotation: st.settings.rotation,
@@ -653,7 +660,7 @@ impl Controller {
         if generation != st.generation || !st.camera_on {
             return;
         }
-        if let Status::NoPicture { serial } = &status {
+        if let Status::NoPicture { .. } = &status {
             // A high-speed session that gives no picture (some phones' HALs cannot run
             // one at this size) must not hide the lens: turning the setting off and
             // restarting retries the same lens in a regular session. Hiding it instead
@@ -673,20 +680,9 @@ impl Controller {
                 std::thread::spawn(move || c.restart());
                 return;
             }
-            let model = st.devices.iter().find(|d| &d.serial == serial).and_then(|d| d.model.clone());
-            if let (Some(model), Some(id)) = (model, st.running_camera.clone()) {
-                log::warn!("camera {id} on {model} sends no picture, hiding it");
-                st.settings.mark_broken(&model, &id);
-                st.settings.camera_id = None;
-                self.save(&st.settings);
-                st.notice = Some(Notice::LensHidden { id });
-                st.status = Some(status);
-                self.publish(&mut st);
-                drop(st);
-                let c = self.clone();
-                std::thread::spawn(move || c.restart());
-                return;
-            }
+            // A missing first frame can be caused by the encoder, resolution, USB,
+            // or a busy camera service. Keep every lens available for retry.
+
         }
         if !matches!(status, Status::Streaming { .. }) {
             st.fps = 0.0;
@@ -722,6 +718,17 @@ impl Controller {
             st.zoom = z;
             self.publish(&mut st);
         }
+    }
+
+    pub fn change_color_preset(&self, action: String, name: String, new_name: Option<String>,
+        preset: Option<crate::settings::ColorPreset>, replace: bool) -> Result<(), String> {
+        let mut st = self.state.lock().unwrap();
+        let mut next = st.settings.clone();
+        next.change_color_preset(&action, &name, new_name.as_deref(), preset, replace)?;
+        next.save(&self.settings_path).map_err(|e| e.to_string())?;
+        st.settings = next;
+        self.publish(&mut st);
+        Ok(())
     }
 
     /// Applies a partial settings object from the window (camelCase keys).

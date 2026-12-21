@@ -80,7 +80,7 @@
     snap.zoomRange ? [0.5, 1, 2, 5].filter((z) => z >= snap.zoomRange![0] - 0.01 && z <= snap.zoomRange![1] + 0.01) : [1, 2, 5],
   );
   // The readout is the combined zoom: the phone's zoom times the preview's digital
-  // (scroll/drag/gyroscope) zoom, so scrolling visibly increments it here too.
+  // (scroll/drag) zoom, so scrolling visibly increments it here too.
   const effectiveZoom = $derived(snap.zoom * (snap.viewZoom || 1));
   // Steps are ~6% apart, so a preset is reached within ~3%.
   const atZoom = (z: number) => Math.abs(effectiveZoom / z - 1) < 0.04;
@@ -251,6 +251,7 @@
       </div>
       <Toggle label={t("ctl.mirror")} checked={s.mirror} onchange={(v) => api.updateSettings({ mirror: v })} />
       <ColorControls
+        presets={s.colorPresets ?? {}}
         value={s.color}
         language={snap.language}
         filter={s.filter}
@@ -318,12 +319,14 @@
     <Segmented
       label={t("quality.fps")}
       value={fps}
-      onchange={(v: number) => api.updateSettings({ fps: v === 60 ? 60 : 30 })}
+      onchange={(v: number) => api.updateSettings(
+        v === 60 && snap.highSpeedOffered ? { fps: 60, allowHighSpeed: true } : { fps: v === 60 ? 60 : 30 }
+      )}
       options={[30, 60].map((v) => ({
         value: v,
         label: t("quality.fpsValue", { v }),
         title: v === 30 || has60 ? undefined : t(snap.highSpeedOffered ? "quality.fpsHighSpeedOff" : "quality.fpsNa"),
-        disabled: v === 60 && !has60,
+        disabled: v === 60 && !has60 && !snap.highSpeedOffered,
       }))} />
     {#if snap.capture?.highSpeed}
       <p class="quality-hint">{t("quality.highSpeed")}</p>

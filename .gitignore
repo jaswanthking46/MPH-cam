@@ -13,3 +13,6 @@
 
 # Backup of the old nested source repository
 /MPHcam-source-colour-patch/.git.backup/
+
+# Local portable test copies and their runtime data
+/MPHcam-rebuilt-*/

@@ -68,6 +68,9 @@ pub struct PipelineConfig {
     /// Prefer this phone; otherwise (or when it is not ready) the first ready one, USB first.
     pub serial: Option<String>,
     pub camera: CameraParams,
+    /// Supported lower sizes for retrying failed high-resolution capture.
+    pub capture_fallbacks: Vec<(u32, u32)>,
+    pub output_fps: u32,
     pub mirror: bool,
     /// Clockwise degrees, turned on the PC so it can change without restarting the stream.
     pub rotation: u16,
@@ -281,6 +284,7 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
     let mut wifi_failures = 0u32;
     // The phone the two above are about; another phone starts both over.
     let mut last_serial: Option<String> = None;
+    let mut fallback_index = 0usize;
 
     while !stopped() {
         let preferred = shared.preferred.lock().unwrap().clone();
@@ -302,14 +306,21 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
         if last_serial.as_deref() != Some(serial.as_str()) {
             wifi_rate = WifiRate::new(config.camera.bit_rate);
             wifi_failures = 0;
+            fallback_index = 0;
             last_serial = Some(serial.clone());
         }
         let mut camera = config.camera.clone();
+        if let Some(&size) = fallback_index.checked_sub(1).and_then(|i| config.capture_fallbacks.get(i)) {
+            camera.size = Some(size);
+            camera.fps = camera.fps.min(30);
+            camera.high_speed = false;
+            camera.bit_rate = camera.bit_rate.map(|b| b.min(if size.1 > 1080 { 24_000_000 } else { 16_000_000 }));
+        }
         let requested_codec = codec_policy.for_phone(&serial);
         camera.codec = requested_codec;
         if wifi {
             camera.key_frame_interval = Some(WIFI_KEY_FRAME_INTERVAL);
-            camera.bit_rate = Some(wifi_rate.current);
+            camera.bit_rate = Some(camera.bit_rate.unwrap_or(wifi_rate.current).min(wifi_rate.current));
         }
 
         status(Status::Connecting { serial: serial.clone() });
@@ -326,7 +337,7 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
                 shared.stats.lock().unwrap().bitrate = camera.bit_rate.unwrap_or_default();
 
                 let link = Link { wifi, can_slow_down: wifi && wifi_rate.can_slow_down() };
-                let result = stream(&session, &serial, link, &config, &vcam, &mut converter, shared, &mut status, &mut frames);
+                let result = stream(&session, &serial, link, &camera, &config, &vcam, &mut converter, shared, &mut status, &mut frames);
 
                 *shared.video.lock().unwrap() = None;
                 *shared.control.lock().unwrap() = None;
@@ -351,6 +362,20 @@ fn run(config: PipelineConfig, vcam: VirtualCamera, shared: &Shared, on_status: 
             }
             continue;
         }
+        // A listed camera size may be rejected by the phone encoder. Retry the
+        // same lens at a supported lower size before reporting a startup failure.
+        if frames == 0
+            && matches!(&result, Err(StreamEnd::NoPicture) | Err(StreamEnd::Broken(_)))
+            && fallback_index < config.capture_fallbacks.len()
+        {
+            let size = config.capture_fallbacks[fallback_index];
+            fallback_index += 1;
+            log::warn!("capture failed before the first frame at {:?}; retrying same lens at {}x{}",
+                camera.size, size.0, size.1);
+            pause(RETRY_DELAY);
+            continue;
+        }
+
         if !wifi {
             vcam.send_frame(converter.dim()); // make the frozen picture look disconnected
             match result {
@@ -597,6 +622,20 @@ fn pick_device(adb: &Adb, preferred: Option<&str>, wanted: &impl Fn(&str) -> boo
     Ok(adb::choose(&devices, preferred).cloned())
 }
 
+/// Select evenly spaced decoded pictures from a high-speed capture stream.
+struct FrameSampler { source: u32, target: u32, phase: u32 }
+impl FrameSampler {
+    fn new(source: u32, target: u32) -> Self {
+        let source = source.max(1);
+        let target = target.clamp(1, source);
+        Self { source, target, phase: source - target }
+    }
+    fn take(&mut self) -> bool {
+        self.phase += self.target;
+        if self.phase >= self.source { self.phase -= self.source; true } else { false }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Link {
     wifi: bool,
@@ -610,6 +649,7 @@ fn stream(
     session: &Session,
     serial: &str,
     link: Link,
+    camera: &CameraParams,
     config: &PipelineConfig,
     vcam: &VirtualCamera,
     converter: &mut FrameConverter,
@@ -627,6 +667,7 @@ fn stream(
     };
     let mut reader = BufReader::with_capacity(1 << 20, Tee { inner: &socket, copy: dump });
 
+    let mut sampler = FrameSampler::new(if camera.high_speed { camera.fps } else { config.output_fps }, config.output_fps);
     let mut decoder: Option<VideoDecoder> = None;
     // The fps window starts at the first frame, not when the session starts waiting for
     // the phone: including connect time made the first window read low (about 22 fps).
@@ -707,7 +748,9 @@ fn stream(
                 converter.set_enhance(enhance);
                 let preview_on = guard.level < 3;
                 let work = Instant::now();
-                d.decode(&data, pts_us, &mut |picture| match converter.convert(picture) {
+                d.decode(&data, pts_us, &mut |picture| {
+                    if !sampler.take() { period_skipped += 1; return; }
+                    match converter.convert(picture) {
                     Ok(bgr) => {
                         vcam.send_frame(bgr);
                         if preview_on
@@ -719,6 +762,7 @@ fn stream(
                         period_frames += 1;
                     }
                     Err(e) => frame_error = Some(e.to_string()),
+                    }
                 })
                 .map_err(|e| decode_stream_end(session.codec, e.to_string()))?;
                 if let Some(e) = frame_error.take() {
@@ -930,6 +974,14 @@ mod tests {
     fn clock() -> impl Fn(u64) -> Instant {
         let t0 = Instant::now();
         move |ms| t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn high_speed_sampler_outputs_requested_rate() {
+        let mut sampler = FrameSampler::new(120, 60);
+        assert_eq!((0..120).filter(|_| sampler.take()).count(), 60);
+        let mut sampler = FrameSampler::new(90, 60);
+        assert_eq!((0..90).filter(|_| sampler.take()).count(), 60);
     }
 
     #[test]

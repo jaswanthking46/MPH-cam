@@ -91,8 +91,6 @@
             rotation={snap.settings.rotation}
             captureWidth={captureSize(snap)[0]}
             captureHeight={captureSize(snap)[1]}
-            gyroEnabled={snap.settings.gyroEnabled}
-            gyroSensitivity={snap.settings.gyroSensitivity}
             viewZoom={snap.viewZoom}
             viewCx={snap.viewCx}
             viewCy={snap.viewCy}

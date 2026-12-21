@@ -26,12 +26,6 @@ pub struct Settings {
     /// 60 fps setting is smooth on those phones too; turn it off for color fidelity.
     #[serde(default = "default_true")]
     pub allow_high_speed: bool,
-    /// Pan and tilt the digital view (see `crate::frame`) by moving a device with a
-    /// gyroscope. Off by default: most PCs have no gyroscope, and the preview's mouse
-    /// drag pans without one.
-    pub gyro_enabled: bool,
-    /// Gyroscope pan speed as a percentage (100 = normal), clamped to 25..=300.
-    pub gyro_sensitivity: u32,
     /// Presets of 0.1.x (`economy`, `standard`, `smooth`), read once and turned into the
     /// fields above by `sanitized`.
     #[serde(skip_serializing)]
@@ -57,6 +51,9 @@ pub struct Settings {
     /// profile. Missing keys fall back to `*`, then to the built-in defaults.
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+    /// Named color looks shared across devices.
+    #[serde(default)]
+    pub color_presets: BTreeMap<String, ColorPreset>,
     /// 0 in files from before per-device profiles: their settings become the default profile.
     #[serde(default)]
     pub profiles_version: u32,
@@ -94,6 +91,21 @@ pub struct Settings {
     pub detailed_log: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ColorPreset {
+    pub color: ColorAdjust,
+    pub filter: String,
+    pub beauty: u32,
+    pub auto_grade: bool,
+    pub cinematic_bars: bool,
+}
+impl Default for ColorPreset {
+    fn default() -> Self {
+        Self { color: ColorAdjust::default(), filter: "none".into(), beauty: 0, auto_grade: false, cinematic_bars: false }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -124,8 +136,6 @@ pub struct Profile {
     pub bitrate_mbps: Option<u32>,
     pub vcam_width: Option<u32>,
     pub vcam_height: Option<u32>,
-    pub gyro_enabled: Option<bool>,
-    pub gyro_sensitivity: Option<u32>,
 }
 
 impl Profile {
@@ -145,8 +155,6 @@ impl Profile {
             bitrate_mbps: s.bitrate_mbps,
             vcam_width: Some(s.vcam_width),
             vcam_height: Some(s.vcam_height),
-            gyro_enabled: Some(s.gyro_enabled),
-            gyro_sensitivity: Some(s.gyro_sensitivity),
         }
     }
 }
@@ -184,18 +192,17 @@ impl Default for Settings {
             camera_id: None,
             fps: 30,
             allow_high_speed: true,
-            gyro_enabled: false,
-            gyro_sensitivity: 100,
             quality: None,
             mirror: false,
             rotation: 0,
             color: ColorAdjust::default(),
-            filter: "natural".into(),
+            filter: "none".into(),
             beauty: 0,
-            auto_grade: true,
+            auto_grade: false,
             stabilize: true,
             cinematic_bars: false,
             profiles: BTreeMap::new(),
+            color_presets: BTreeMap::new(),
             profiles_version: PROFILES_VERSION,
             bitrate_mbps: None,
             codec: Codec::default(),
@@ -243,6 +250,8 @@ impl Settings {
 
     /// Replaces out-of-range values with defaults.
     pub fn sanitized(mut self) -> Self {
+        // Older versions permanently hid lenses after a single startup failure.
+        self.broken_cameras.clear();
         let d = Settings::default();
         if !matches!(self.facing.as_str(), "back" | "front") {
             self.facing = d.facing;
@@ -259,7 +268,6 @@ impl Settings {
             self.fps = d.fps;
         }
         // 0 is what a settings file from before this field existed loads as.
-        self.gyro_sensitivity = if self.gyro_sensitivity == 0 { d.gyro_sensitivity } else { self.gyro_sensitivity.clamp(25, 300) };
         if !matches!(self.rotation, 0 | 90 | 180 | 270) {
             self.rotation = 0;
         }
@@ -298,9 +306,7 @@ impl Settings {
                     p.vcam_height = None;
                 }
             }
-            if let Some(g) = &mut p.gyro_sensitivity {
-                *g = (*g).clamp(25, 300);
-            }
+
             if let Some(b) = &mut p.bitrate_mbps {
                 *b = (*b).clamp(4, 40);
             }
@@ -321,6 +327,34 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         self.forgotten_wifi.retain(|id| !id.is_empty() && seen.insert(id.clone()));
         self
+    }
+
+    /// Updates a named color preset atomically in memory.
+    pub fn change_color_preset(&mut self, action: &str, name: &str, new_name: Option<&str>,
+        preset: Option<ColorPreset>, replace: bool) -> Result<(), String> {
+        let valid = |n: &str| !n.is_empty() && n == n.trim() && n.chars().count() <= 64
+            && !n.chars().any(char::is_control) && !n.eq_ignore_ascii_case("Default");
+        match action {
+            "save" => {
+                if !valid(name) { return Err("Choose a valid name other than Default.".into()) }
+                if self.color_presets.contains_key(name) && !replace { return Err("A preset with that name already exists.".into()) }
+                let mut p = preset.ok_or("Missing preset")?;
+                if !FilterPreset::ALL.iter().any(|f| f.id() == p.filter) { return Err("Invalid filter".into()) }
+                p.color = p.color.clamped();
+                p.beauty = p.beauty.min(100);
+                self.color_presets.insert(name.into(), p);
+            }
+            "rename" => {
+                let target = new_name.ok_or("Missing new name")?;
+                if !valid(target) { return Err("Choose a valid name other than Default.".into()) }
+                if self.color_presets.contains_key(target) { return Err("A preset with that name already exists.".into()) }
+                let p = self.color_presets.remove(name).ok_or("Preset not found")?;
+                self.color_presets.insert(target.into(), p);
+            }
+            "delete" => { self.color_presets.remove(name).ok_or("Preset not found")?; }
+            _ => return Err("Unknown preset action".into()),
+        }
+        Ok(())
     }
 
     /// Drops a Wi-Fi phone and remembers not to use it.
@@ -402,8 +436,6 @@ impl Settings {
         set!(stabilize, p.stabilize.unwrap_or(d.stabilize));
         set!(cinematic_bars, p.cinematic_bars.unwrap_or(d.cinematic_bars));
         set!(bitrate_mbps, p.bitrate_mbps.map(|b| b.clamp(4, 40)));
-        set!(gyro_enabled, p.gyro_enabled.unwrap_or(d.gyro_enabled));
-        set!(gyro_sensitivity, p.gyro_sensitivity.unwrap_or(d.gyro_sensitivity).clamp(25, 300));
         let (w, h) = match (p.vcam_width, p.vcam_height) {
             (Some(w), Some(h)) if VCAM_SIZES.contains(&(w, h)) => (w, h),
             _ => (d.vcam_width, d.vcam_height),
@@ -437,14 +469,7 @@ impl Settings {
     }
 
     pub fn is_broken(&self, model: &str, camera_id: &str) -> bool {
-        self.broken_cameras.get(model).is_some_and(|ids| ids.iter().any(|i| i == camera_id))
-    }
-
-    pub fn mark_broken(&mut self, model: &str, camera_id: &str) {
-        let ids = self.broken_cameras.entry(model.to_string()).or_default();
-        if !ids.iter().any(|i| i == camera_id) {
-            ids.push(camera_id.to_string());
-        }
+        camera_id != "0" && self.broken_cameras.get(model).is_some_and(|ids| ids.iter().any(|i| i == camera_id))
     }
 
     /// Shows this phone's hidden lenses again; false if none were hidden.
@@ -464,15 +489,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn color_presets_rename_without_losing_values() {
+        let mut s = Settings::default();
+        let p = ColorPreset { color: ColorAdjust { warmth: -25, ..Default::default() }, ..Default::default() };
+        s.change_color_preset("save", "Warm", None, Some(p.clone()), false).unwrap();
+        assert!(s.change_color_preset("rename", "Warm", Some("Default"), None, false).is_err());
+        s.change_color_preset("rename", "Warm", Some("Evening"), None, false).unwrap();
+        assert!(!s.color_presets.contains_key("Warm"));
+        assert_eq!(s.color_presets["Evening"], p);
+        assert!(s.change_color_preset("save", "Evening", None, Some(p), false).is_err());
+        s.change_color_preset("delete", "Evening", None, None, false).unwrap();
+        assert!(s.color_presets.is_empty());
+    }
+
+    #[test]
+    fn legacy_hidden_cameras_are_restored() {
+        let s = Settings::sanitized(serde_json::from_str(r#"{"brokenCameras":{"phone":["0","2"]}}"#).unwrap());
+        assert!(!s.is_broken("phone", "0"));
+        assert!(!s.is_broken("phone", "2"));
+        assert!(s.broken_cameras.is_empty());
+    }
+
+    #[test]
     fn roundtrip_and_partial_files() {
         let dir = std::env::temp_dir().join(format!("plugcam-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
-        let mut s = Settings { mirror: true, fps: 60, gyro_enabled: true, gyro_sensitivity: 150, allow_high_speed: false, ..Settings::default() };
-        s.mark_broken("PHK110", "4");
+        let mut s = Settings { mirror: true, fps: 60, allow_high_speed: false, ..Settings::default() };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
-        assert!(Settings::load(&path).is_broken("PHK110", "4"));
-        assert!(s.clear_broken("PHK110") && !s.is_broken("PHK110", "4"));
         assert!(!s.clear_broken("PHK110"));
 
         std::fs::write(&path, r#"{"mirror": true, "rotation": 45, "vcamWidth": 1000, "futureField": 1}"#).unwrap();
@@ -532,15 +576,10 @@ mod tests {
     }
 
     #[test]
-    fn gyro_sensitivity_defaults_and_clamps() {
-        // Missing (older file) loads as 0 and becomes the default; odd values clamp.
-        let s = Settings::sanitized(serde_json::from_str(r#"{"gyroEnabled": true}"#).unwrap());
-        assert!(s.gyro_enabled);
-        assert_eq!(s.gyro_sensitivity, 100);
-        let s = Settings::sanitized(serde_json::from_str(r#"{"gyroSensitivity": 9000}"#).unwrap());
-        assert_eq!(s.gyro_sensitivity, 300);
-        let s = Settings::sanitized(serde_json::from_str(r#"{"gyroSensitivity": 1}"#).unwrap());
-        assert_eq!(s.gyro_sensitivity, 25);
+    fn legacy_gyro_settings_are_ignored() {
+        let s = Settings::sanitized(serde_json::from_str(r#"{"gyroEnabled":true,"gyroSensitivity":9000}"#).unwrap());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("gyro"));
     }
 
     #[test]
@@ -588,20 +627,20 @@ mod tests {
         assert_eq!((d.fps, d.filter.as_deref(), d.auto_grade, d.rotation), (Some(60), Some("vivid"), Some(false), Some(90)));
         // Fresh install: built-in defaults, no default profile stored.
         assert_eq!(Settings::default().profiles.len(), 0);
-        assert!(Settings::default().auto_grade && Settings::default().stabilize);
+        assert!(!Settings::default().auto_grade && Settings::default().stabilize);
         assert_eq!((Settings::default().fps, Settings::default().beauty, Settings::default().cinematic_bars), (30, 0, false));
     }
 
     #[test]
     fn enhance_fields_sanitize() {
         let s = Settings::sanitized(serde_json::from_str(r#"{"filter": "nope", "beauty": 9000, "autoGrade": true, "stabilize": true}"#).unwrap());
-        assert_eq!(s.filter, "natural");
+        assert_eq!(s.filter, "none");
         assert_eq!(s.beauty, 100);
         assert!(s.auto_grade && s.stabilize);
-        assert_eq!(s.enhance().filter, FilterPreset::Natural);
+        assert_eq!(s.enhance().filter, FilterPreset::None);
         let s = Settings::sanitized(serde_json::from_str(r#"{"filter": "vivid", "beauty": 25}"#).unwrap());
         // Missing fields load as the first-run defaults: auto-grade and stabilization on.
-        assert_eq!(s.enhance(), Enhance { filter: FilterPreset::Vivid, beauty: 25, auto: true, stabilize: true, letterbox: false });
+        assert_eq!(s.enhance(), Enhance { filter: FilterPreset::Vivid, beauty: 25, auto: false, stabilize: true, letterbox: false });
     }
 
     #[test]

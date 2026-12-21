@@ -16,8 +16,6 @@
     rotation,
     captureWidth,
     captureHeight,
-    gyroEnabled,
-    gyroSensitivity,
     viewZoom,
     viewCx,
     viewCy,
@@ -38,9 +36,6 @@
     /** Captured size before rotation, so the placed picture's aspect can be derived. */
     captureWidth: number;
     captureHeight: number;
-    gyroEnabled: boolean;
-    /** Gyroscope pan speed as a percentage (100 = normal). */
-    gyroSensitivity: number;
     /** Digital view from the backend snapshot; changes made elsewhere (presets, lens
         switch, camera off) are followed, our own wheel/drag echoes are a no-op. */
     viewZoom: number;
@@ -66,7 +61,6 @@
   /** Zoom anchor in picture coordinates (0..1 across the rotated, pre-mirror picture). */
   let anchor = $state<{ x: number; y: number } | null>(null);
   let dragging = $state(false);
-  let gyroStatus = $state<"active" | "unavailable" | "denied" | null>(null);
 
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -292,124 +286,6 @@
     }
   });
 
-  // Gyroscope look-around: the Generic Sensor API where the platform has it, else
-  // `deviceorientation`. Either may be absent or refused (most Windows PCs have no
-  // gyroscope at all) — then `gyroStatus` says so and dragging still pans. Rotation
-  // about the device z axis pans across, about x tilts up/down; tiny rates are ignored.
-  $effect(() => {
-    if (!gyroEnabled || !streaming) {
-      gyroStatus = null;
-      return;
-    }
-    let stopped = false;
-    let lastT = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopSensor: (() => void) | null = null;
-
-    const applyRates = (yaw: number, pitch: number, dt: number) => {
-      const dz = 0.02;
-      const y = Math.abs(yaw) > dz ? yaw : 0;
-      const x = Math.abs(pitch) > dz ? pitch : 0;
-      if ((!x && !y) || view.zoom <= VIEW_MIN) return;
-      const s = (gyroSensitivity / 100) * 0.22;
-      applyView({ zoom: view.zoom, cx: view.cx + y * dt * s, cy: view.cy + x * dt * s });
-    };
-
-    const startOrientation = () => {
-      if (stopped || stopSensor) return;
-      let lastBeta: number | null = null;
-      let lastGamma: number | null = null;
-      const onOrient = (e: DeviceOrientationEvent) => {
-        if (e.beta === null || e.gamma === null) return;
-        const dt = lastT ? (e.timeStamp - lastT) / 1000 : 0.016;
-        lastT = e.timeStamp;
-        if (lastBeta !== null && dt > 0 && dt < 0.5) {
-          const toRad = Math.PI / 180;
-          applyRates((((e.gamma - (lastGamma ?? e.gamma)) * toRad) / dt), (((e.beta - lastBeta) * toRad) / dt), dt);
-        }
-        lastBeta = e.beta;
-        lastGamma = e.gamma;
-        gyroStatus = "active";
-      };
-      const enable = () => window.addEventListener("deviceorientation", onOrient);
-      const doe = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
-      if (typeof doe.requestPermission === "function") {
-        doe.requestPermission()
-          .then((r) => {
-            if (stopped) return;
-            if (r === "granted") enable();
-            else gyroStatus = "denied";
-          })
-          .catch(() => {
-            if (!stopped) gyroStatus = "unavailable";
-          });
-      } else {
-        enable();
-      }
-      stopSensor = () => window.removeEventListener("deviceorientation", onOrient);
-      timer = setTimeout(() => {
-        if (!stopped && gyroStatus !== "active") gyroStatus = "unavailable";
-      }, 2500);
-    };
-
-    const start = async () => {
-      try {
-        const query = (await navigator.permissions?.query({ name: "gyroscope" as PermissionName })) ?? null;
-        if (stopped) return;
-        if (query?.state === "denied") {
-          gyroStatus = "denied";
-          return;
-        }
-      } catch {
-        // Permission queries for sensors are not supported everywhere; just try.
-      }
-      const ctor = (window as unknown as {
-        Gyroscope?: new (opts?: { frequency?: number }) => {
-          x: number | null;
-          y: number | null;
-          z: number | null;
-          timestamp: number | null;
-          start: () => void;
-          stop: () => void;
-          addEventListener: (type: string, cb: (e?: unknown) => void) => void;
-        };
-      }).Gyroscope;
-      if (!ctor) {
-        startOrientation();
-        return;
-      }
-      try {
-        const sensor = new ctor({ frequency: 60 });
-        sensor.addEventListener("reading", () => {
-          if (stopped) return;
-          const now = sensor.timestamp ?? performance.now();
-          const dt = lastT ? (now - lastT) / 1000 : 0.016;
-          lastT = now;
-          if (dt > 0 && dt < 0.5) applyRates(sensor.z ?? 0, sensor.x ?? 0, dt);
-          gyroStatus = "active";
-        });
-        sensor.addEventListener("error", (e) => {
-          if (stopped) return;
-          const err = (e as { error?: { name?: string } } | undefined)?.error;
-          if (err?.name === "NotAllowedError") gyroStatus = "denied";
-          else startOrientation();
-        });
-        sensor.start();
-        stopSensor = () => sensor.stop();
-        timer = setTimeout(() => {
-          if (!stopped && gyroStatus !== "active") startOrientation();
-        }, 1500);
-      } catch {
-        startOrientation();
-      }
-    };
-    void start();
-    return () => {
-      stopped = true;
-      if (timer) clearTimeout(timer);
-      stopSensor?.();
-    };
-  });
 </script>
 
 <div
@@ -447,9 +323,9 @@
     </button>
   {/if}
 
-  {#if streaming && hasFrame && (view.zoom > 1 || gyroEnabled)}
+  {#if streaming && hasFrame && view.zoom > 1}
     <div class="view-hint" aria-hidden="true">
-      {gyroStatus === "unavailable" ? t("gyro.unavailable") : gyroStatus === "denied" ? t("gyro.denied") : t("view.hint")}
+      {t("view.hint")}
     </div>
   {/if}
 

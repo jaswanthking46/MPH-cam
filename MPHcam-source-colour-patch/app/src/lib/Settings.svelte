@@ -77,8 +77,6 @@
   // The slider only sends its value when released, so dragging does not restart the stream.
   let bitrateDraft = $state<number | null>(null);
   const bitrate = $derived(bitrateDraft ?? s.bitrateMbps ?? 12);
-  let gyroDraft = $state<number | null>(null);
-  const gyroSensitivity = $derived(gyroDraft ?? s.gyroSensitivity);
 
   const systemName = $derived(LANGUAGES.find((l) => l.code === snap.systemLanguage)?.name ?? "English");
   const languageOptions = $derived([
@@ -151,28 +149,6 @@
           hint={t("set.highSpeed.hint")}
           checked={s.allowHighSpeed}
           onchange={(v) => api.updateSettings({ allowHighSpeed: v })} />
-      {/if}
-      <Toggle
-        label={t("set.gyro")}
-        hint={t("set.gyro.hint")}
-        checked={s.gyroEnabled}
-        onchange={(v) => api.updateSettings({ gyroEnabled: v })} />
-      {#if s.gyroEnabled}
-        <div class="row slider">
-          <input
-            type="range"
-            min="25"
-            max="300"
-            step="5"
-            value={gyroSensitivity}
-            aria-label={t("set.gyroSensitivity")}
-            oninput={(e) => (gyroDraft = Number(e.currentTarget.value))}
-            onchange={(e) => {
-              api.updateSettings({ gyroSensitivity: Number(e.currentTarget.value) });
-              gyroDraft = null;
-            }} />
-          <span class="value">{gyroSensitivity}%</span>
-        </div>
       {/if}
     </div>
   </section>

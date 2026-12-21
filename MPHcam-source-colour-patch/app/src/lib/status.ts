@@ -26,7 +26,13 @@ export function statusInfo(s: Snapshot): StatusInfo {
   switch (s.status.kind) {
     case "streaming":
       // The frame rate is on the chip over the video.
-      return { tone: "live", title: t("status.streaming"), hint: "" };
+      return {
+        tone: "live",
+        title: t("status.streaming"),
+        hint: s.status.height < s.settings.vcamHeight
+          ? `Capture ${s.status.width}×${s.status.height} · Output ${s.settings.vcamWidth}×${s.settings.vcamHeight} (scaled)`
+          : "",
+      };
     case "connecting":
       return { tone: "busy", title: t("status.connecting"), hint: "" };
     case "reconnecting":

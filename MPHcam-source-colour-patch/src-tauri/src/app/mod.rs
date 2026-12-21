@@ -79,6 +79,7 @@ pub fn run() {
             get_state,
             set_camera,
             update_settings,
+            change_color_preset,
             set_torch,
             zoom,
             set_zoom,
@@ -175,8 +176,10 @@ fn start_preview_thread(app: AppHandle, controller: Arc<Controller>) {
 type Ctl<'a> = State<'a, Arc<Controller>>;
 
 #[tauri::command]
-fn get_state(c: Ctl) -> Snapshot {
-    c.window_snapshot()
+async fn get_state(c: Ctl<'_>) -> Result<Snapshot, String> {
+    // Snapshot acquisition and the one-time codec probe must not block the UI thread.
+    let c = c.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.window_snapshot()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -190,6 +193,14 @@ async fn set_camera(c: Ctl<'_>, on: bool) -> Result<(), String> {
 async fn update_settings(c: Ctl<'_>, patch: serde_json::Value) -> Result<(), String> {
     let c = c.inner().clone();
     tauri::async_runtime::spawn_blocking(move || c.update_settings(patch)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn change_color_preset(c: Ctl<'_>, action: String, name: String, new_name: Option<String>,
+    preset: Option<crate::settings::ColorPreset>, replace: bool) -> Result<(), String> {
+    let c = c.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.change_color_preset(action, name, new_name, preset, replace))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -207,7 +218,7 @@ fn set_zoom(c: Ctl, value: f32) -> Result<(), String> {
     c.set_zoom(value)
 }
 
-/// The preview's digital view zoom/center, sent at interaction rate (wheel, drag, gyroscope).
+/// The preview's digital view zoom/center, sent at interaction rate (wheel, drag).
 #[tauri::command]
 fn set_view(c: Ctl, zoom: f32, cx: f32, cy: f32) {
     c.set_view(zoom, cx, cy)
