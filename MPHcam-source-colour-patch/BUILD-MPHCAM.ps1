@@ -53,6 +53,8 @@ if ($env:TAURI_SIGNING_PRIVATE_KEY) {
     # A signing key is set (the key text, one line): build signed files and the updater manifest.
     pnpm tauri build
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & "$root\scripts\rename-installer.ps1"
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
     & "$root\scripts\portable.ps1"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     & "$root\scripts\update-manifest.ps1" -Tag "v$((Get-Content "$root\src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version)"
@@ -62,6 +64,8 @@ if ($env:TAURI_SIGNING_PRIVATE_KEY) {
     $noUpdaterConfig = Join-Path $env:TEMP 'mphcam-no-updater-artifacts.json'
     '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding ascii $noUpdaterConfig
     pnpm tauri build --config $noUpdaterConfig
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & "$root\scripts\rename-installer.ps1"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     & "$root\scripts\portable.ps1"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

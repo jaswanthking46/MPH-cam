@@ -1,5 +1,5 @@
 # Packs the portable build after `pnpm tauri build`: MPH Cam.exe with the same files the installer
-# ships, plus portable.txt, zipped as MPH Cam_<version>_x64-portable.zip next to the installer.
+# ships, plus portable.txt, zipped as MPH_Cam_<version>_x64-portable.zip next to the installer.
 # With TAURI_SIGNING_PRIVATE_KEY set it also signs the zip for the updater (.zip.sig).
 #
 #   .\scripts\portable.ps1
@@ -31,7 +31,7 @@ next to MPH Cam.exe. On the first start MPH Cam asks once for administrator righ
 Delete this file to make MPH Cam keep its settings in %APPDATA% like the installed version.
 "@ | Out-File -Encoding utf8 "$stage\portable.txt"
 
-$zip = "$out\MPH Cam_${version}_x64-portable.zip"
+$zip = "$out\MPH_Cam_${version}_x64-portable.zip"
 # The files go at the root of the zip: "Extract all" already makes a folder named after it.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)

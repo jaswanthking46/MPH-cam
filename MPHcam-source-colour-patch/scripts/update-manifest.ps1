@@ -17,15 +17,15 @@ if (-not $Out) { $Out = "$bundle\latest.json" }
 
 function Entry($file) {
     if (-not (Test-Path "$file.sig")) { throw "$file.sig is missing: build with TAURI_SIGNING_PRIVATE_KEY set" }
-    # GitHub replaces the space in the asset name with a dot, so the download URL uses that name.
-    $asset = (Split-Path $file -Leaf).Replace(' ', '.')
+    # Release asset names use underscores (MPH_Cam_...), so GitHub keeps them unchanged.
+    $asset = Split-Path $file -Leaf
     @{ url = "$BaseUrl/$([uri]::EscapeDataString($asset))"; signature = (Get-Content "$file.sig" -Raw).Trim() }
 }
 
 # By version: the bundle folder keeps the installers of earlier builds too.
 $version = $Tag.TrimStart('v')
-$installer = Get-Item "$bundle\nsis\MPH Cam_${version}_x64-setup.exe" -ErrorAction SilentlyContinue
-$portable = Get-Item "$bundle\portable\MPH Cam_${version}_x64-portable.zip" -ErrorAction SilentlyContinue
+$installer = Get-Item "$bundle\nsis\MPH_Cam_${version}_x64-setup.exe" -ErrorAction SilentlyContinue
+$portable = Get-Item "$bundle\portable\MPH_Cam_${version}_x64-portable.zip" -ErrorAction SilentlyContinue
 if (-not $installer -or -not $portable) { throw "build the $version installer and portable zip first" }
 
 $notesFile = "$root\docs\releases\$Tag.md"

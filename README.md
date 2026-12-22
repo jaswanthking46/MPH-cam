@@ -8,12 +8,12 @@ Get the latest installer or portable ZIP from [GitHub Releases](https://github.c
 
 | File | Use |
 | --- | --- |
-| `MPH.Cam_<version>_x64-setup.exe` | Installer. Installs MPH Cam and the "MPHcam Camera" device. |
-| `MPH.Cam_<version>_x64-portable.zip` | Portable. Extract it and run `MPH Cam.exe`. Settings stay in the `data` folder next to it. |
+| `MPH_Cam_<version>_x64-setup.exe` | Installer. Installs MPH Cam and the "MPHcam Camera" device. |
+| `MPH_Cam_<version>_x64-portable.zip` | Portable. Extract it and run `MPH Cam.exe`. Settings stay in the `data` folder next to it. |
 | `*.sha256` | Checksums for the files above. |
 | `latest.json` | Update manifest used by the in-app updater. |
 
-GitHub shows the space in the file names as a dot. The files are not code-signed yet, so Windows SmartScreen may warn you: click *More info → Run anyway*. The installer needs administrator rights.
+The files are not code-signed yet, so Windows SmartScreen may warn you: click *More info → Run anyway*. The installer needs administrator rights.
 
 ## Features
 
