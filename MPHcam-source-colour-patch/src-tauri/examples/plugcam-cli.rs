@@ -148,6 +148,8 @@ fn run(args: Args) -> Result<(), String> {
             server_file,
             serial: args.serial,
             camera: args.camera.clone(),
+            capture_fallbacks: Vec::new(),
+            output_fps: args.camera.fps,
             mirror,
             rotation: 0,
             color: Default::default(),
