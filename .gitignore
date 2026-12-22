@@ -16,3 +16,6 @@
 
 # Local portable test copies and their runtime data
 /MPHcam-rebuilt-*/
+
+# Local executable backups
+/MPH Cam *.exe

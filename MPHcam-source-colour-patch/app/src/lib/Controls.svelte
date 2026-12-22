@@ -19,6 +19,8 @@
     ShieldCheck,
     LoaderCircle,
     ChevronRight,
+    ChevronDown,
+    Check,
   } from "@lucide/svelte";
   import * as api from "./api";
   import type { Snapshot, CameraView, UpdateView } from "./api";
@@ -41,6 +43,36 @@
   let busy = $state<"starting" | "stopping" | null>(null);
   let adding = $state(false);
   let addFailed = $state(false);
+  let phoneOpen = $state(false);
+  let phoneBusy = $state(false);
+  let phoneError = $state<string | null>(null);
+  let phonePicker = $state<HTMLDivElement>();
+  let phoneButton = $state<HTMLButtonElement>();
+
+  function closePhonePicker(event: MouseEvent) {
+    if (phoneOpen && !phonePicker?.contains(event.target as Node)) phoneOpen = false;
+  }
+
+  function phoneKeydown(event: KeyboardEvent) {
+    if (phoneOpen && event.key === "Escape") {
+      phoneOpen = false;
+      phoneButton?.focus();
+    }
+  }
+
+  async function pickPhone(serial: string | null) {
+    phoneOpen = false;
+    if (phoneBusy || serial === snap.settings.phone) return;
+    phoneBusy = true;
+    phoneError = null;
+    try {
+      await api.selectPhone(serial);
+    } catch (error) {
+      phoneError = String(error);
+    } finally {
+      phoneBusy = false;
+    }
+  }
 
   async function addCamera() {
     adding = true;
@@ -117,10 +149,13 @@
   const rotate = (by: 90 | 270) => api.updateSettings({ rotation: ((s.rotation + by) % 360) as 0 | 90 | 180 | 270 });
 </script>
 
+<svelte:window onclick={closePhonePicker} onkeydown={phoneKeydown} />
+
 <div class="panel">
   <header>
     <div class="badge"><Smartphone size={20} /></div>
-    <button class="phone" title={t("phones.title")} onclick={onphones}>
+    <div class="phone-picker" bind:this={phonePicker}>
+    <button class="phone" bind:this={phoneButton} aria-expanded={phoneOpen} aria-label={t("phones.list")} disabled={phoneBusy} onclick={() => { phoneOpen = !phoneOpen; }}>
       <span class="phone-text">
         <span class="name">{snap.device?.name ?? snap.device?.model ?? "MPH Cam"}</span>
         <span class="conn">
@@ -133,8 +168,27 @@
           {/if}
         </span>
       </span>
-      <ChevronRight size={16} />
+      <ChevronDown size={16} />
     </button>
+    {#if phoneOpen}
+      <div class="phone-menu" aria-label={t("phones.list")}>
+        {#each snap.devices as d (d.serial)}
+          <button class="phone-option" disabled={d.state !== "device" || phoneBusy} aria-pressed={snap.device?.serial === d.serial} onclick={() => pickPhone(d.serial)}>
+            {#if d.wifi}<Wifi size={17} />{:else}<Usb size={17} />{/if}
+            <span class="phone-option-text">
+              <span class="name">{d.name ?? d.model}</span>
+              <span class="conn">{d.state === "device" ? t(d.wifi ? "conn.wifi" : "conn.usb") : t(d.state === "unauthorized" ? "status.unauthorized" : "status.offline")}</span>
+            </span>
+            {#if snap.device?.serial === d.serial}<Check size={16} />{/if}
+          </button>
+        {/each}
+        {#if snap.devices.filter((d) => d.state === "device").length > 1}
+          <button class="phone-auto" aria-pressed={snap.settings.phone === null} onclick={() => pickPhone(null)}>{t("phones.auto")}</button>
+        {/if}
+      </div>
+    {/if}
+    </div>
+    <button class="icon-btn phone-nav" title={t("phones.title")} aria-label={t("phones.title")} onclick={onphones}><ChevronRight size={16} /></button>
     {#if update.version}
       <button class="update-chip" title={t("upd.available.short", { v: update.version })} onclick={onupdate}>
         <Download size={14} />{t("upd.chip")}
@@ -144,6 +198,7 @@
       <SettingsIcon size={20} />
     </button>
   </header>
+  {#if phoneError}<p class="quality-hint" role="alert">{t("notice.startFailed", { message: phoneError })}</p>{/if}
 
   <div class="status tone-{info.tone}" role="status">
     <span class="dot"></span>
@@ -386,6 +441,47 @@
     transition-property: background-color;
     transition-duration: 150ms;
   }
+  .phone-picker {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  .phone-picker .phone { width: 100%; margin: -4px 0; }
+  .phone-nav { flex: none; width: 28px; height: 32px; }
+  .phone-menu {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 8px);
+    left: 0;
+    width: max(100%, 220px);
+    max-width: min(300px, 75vw);
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--stroke);
+    border-radius: 10px;
+    background: var(--card-solid);
+    box-shadow: 0 6px 20px #0004;
+  }
+  .phone-option, .phone-auto {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .phone-option:hover, .phone-auto:hover, .phone-option[aria-pressed="true"] { background: var(--control-hover); }
+  .phone-option:disabled { opacity: 0.55; cursor: default; }
+  .phone-option-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+  .phone-option > :global(svg), .phone-auto[aria-pressed="true"] { color: var(--accent-text); }
+  .phone-auto { font-size: 12px; color: var(--accent-text); }
   .phone:hover {
     background: var(--control-hover);
   }
