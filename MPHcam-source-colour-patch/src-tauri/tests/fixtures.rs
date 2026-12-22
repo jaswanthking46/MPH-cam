@@ -3,9 +3,9 @@
 use std::io;
 use std::path::PathBuf;
 
-use plugcam::decode::H264Decoder;
+use plugcam::decode::VideoDecoder;
 use plugcam::frame::FrameConverter;
-use plugcam::scrcpy::protocol::{self, Packet};
+use plugcam::scrcpy::protocol::{self, Codec, Packet};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures").join(name);
@@ -63,7 +63,7 @@ fn every_prefix_of_a_real_stream_parses_or_ends_cleanly() {
 fn real_stream_decodes_to_frames() {
     let data = fixture("oneplus11r-front-640x480.scrcpy");
     let (packets, _) = packets(&data);
-    let mut decoder = match H264Decoder::new(640, 480) {
+    let mut decoder = match VideoDecoder::new(Codec::H264, 640, 480) {
         Ok(d) => d,
         // Windows Server images may lack the Media Foundation H.264 decoder.
         Err(e) => return eprintln!("skipped: no H.264 decoder here ({e})"),
